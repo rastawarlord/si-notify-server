@@ -87,6 +87,16 @@ There is no email, SMS or MQTT input. Anyone holding the notify token can send, 
 
 Tests: `python3 -m unittest discover sender` (uses a temporary copy of the server and made-up secrets).
 
+## Wrong pairing codes
+
+After 5 wrong pairing codes from one address, the server refuses that address for 5 hours, even with the right code. A right code before the fifth try resets the count. Through the tunnel, each caller is counted by their own address; devices behind one home router share one. To lift all blocks:
+
+```
+npm run unlock
+```
+
+This slows guessing from one place. Someone with many addresses gets 5 tries from each, so use a long pairing code. Senders use the notify token and are not affected.
+
 ## Connection bubbles
 
 Give a sender a name and it gets its own bubble on the app's home screen, created the first time it reports in. Any holder of the notify token can create one.

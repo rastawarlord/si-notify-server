@@ -4,6 +4,7 @@ Run: python3 -m unittest discover sender
 It uses a temporary HOME with made-up secrets, so the real secrets, messages and phones are not touched.
 """
 
+import concurrent.futures
 import json
 import os
 import shutil
@@ -180,6 +181,61 @@ class SenderTest(unittest.TestCase):
         self.assertEqual(self.inbox()["messages"][0]["title"], "Unlabelled json")
         self.assertEqual(self.raw("/api/notify", "Backup finished", bearer), 200)
         self.assertEqual(self.inbox()["messages"][0]["body"], "Backup finished")
+
+    def pair(self, code, caller=None, path="/api/messages", body=None):
+        headers = {"content-type": "application/json"}
+        if code is not None:
+            headers["x-pair-code"] = code
+        if caller:
+            headers["cf-connecting-ip"] = caller
+        data = None if body is None else json.dumps(body).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.url + path, data=data, headers=headers)) as r:
+                return r.status, None
+        except urllib.error.HTTPError as err:
+            err.close()
+            return err.code, err.headers.get("retry-after")
+
+    def test_five_wrong_codes_block_for_five_hours(self):
+        self.assertEqual([self.pair("nope")[0] for _ in range(4)], [403] * 4)
+        status, retry = self.pair("nope")
+        self.assertEqual(status, 429)
+        self.assertAlmostEqual(int(retry), 5 * 3600, delta=5)
+        self.assertEqual(self.pair(PAIR)[0], 429)
+        self.assertEqual(self.pair(None, path="/api/messages/ack", body={"pairCode": PAIR, "all": True})[0], 429)
+        self.assertEqual(self.pair(None, path="/api/subscribe", body={"pairCode": PAIR})[0], 429)
+        # Another caller behind the tunnel is not affected, and senders still work.
+        self.assertEqual(self.pair(PAIR, "203.0.113.7")[0], 200)
+        self.assertEqual(self.sender("send", "still works").returncode, 0)
+        # After five hours the address may try again.
+        path = os.path.join(self.dir, "data", "lockouts.json")
+        with open(path) as f:
+            locks = json.load(f)
+        for entry in locks.values():
+            entry["last"] -= 5 * 3600 * 1000 + 1000
+        with open(path, "w") as f:
+            json.dump(locks, f)
+        self.assertEqual(self.pair(PAIR)[0], 200)
+
+    def test_right_code_resets_the_count_and_missing_code_is_not_a_try(self):
+        for _ in range(2):
+            self.assertEqual([self.pair("nope")[0] for _ in range(4)], [403] * 4)
+            self.assertEqual(self.pair(PAIR)[0], 200)
+        self.assertEqual([self.pair(None)[0] for _ in range(8)], [403] * 8)
+        self.assertEqual(self.pair(PAIR)[0], 200)
+
+    def test_ipv6_callers_are_counted_by_network(self):
+        for host in ("1", "2", "3", "4", "5"):
+            self.pair("nope", "2001:db8:1:2::" + host)
+        self.assertEqual(self.pair(PAIR, "2001:db8:1:2:aaaa:bbbb:cccc:dddd")[0], 429)
+        self.assertEqual(self.pair(PAIR, "2001:db8:1:3::1")[0], 200)
+
+    def test_simultaneous_guesses_get_no_extra_tries(self):
+        with concurrent.futures.ThreadPoolExecutor(20) as pool:
+            statuses = list(pool.map(
+                lambda i: self.pair(None, path="/api/messages/ack", body={"pairCode": "guess{}".format(i)})[0],
+                range(40)))
+        self.assertEqual((statuses.count(403), statuses.count(429)), (4, 36))
 
     def test_failures_stay_quiet(self):
         stop = json.dumps({"hook_event_name": "Stop"})

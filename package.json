@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node server.js",
     "start:lan": "LAN=1 node server.js",
-    "setup": "node scripts/setup.js"
+    "setup": "node scripts/setup.js",
+    "unlock": "rm -f data/lockouts.json"
   },
   "engines": {
     "node": ">=20"

@@ -7,6 +7,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const net = require('node:net');
 const crypto = require('node:crypto');
 const webpush = require('web-push');
 
@@ -216,9 +217,7 @@ function serveFile(res, file, type) {
 
 async function handleSubscribe(req, res) {
   const body = await readJson(req);
-  if (!safeEqual(body.pairCode, cfg.pairCode)) {
-    return sendJson(res, 403, { ok: false, error: 'wrong pairing code' });
-  }
+  if (!checkPairCode(req, res, body.pairCode)) return;
   const sub = body.subscription;
   if (!sub || typeof sub.endpoint !== 'string' || !sub.endpoint.startsWith('https://') || !sub.keys) {
     return sendJson(res, 400, { ok: false, error: 'invalid subscription' });
@@ -229,23 +228,82 @@ async function handleSubscribe(req, res) {
   sendJson(res, 200, { ok: true, subscriptions: subs.length });
 }
 
-function requirePairCode(code) {
-  return safeEqual(code, cfg.pairCode);
+// Wrong pairing codes: after MAX_TRIES from one address, that address waits LOCK_MS, right code or not.
+// Kept in a file so a restart doesn't clear it. `npm run unlock` does.
+const LOCKS_FILE = path.join(__dirname, 'data', 'lockouts.json');
+const MAX_TRIES = 5;
+const LOCK_MS = 5 * 60 * 60 * 1000;
+const MAX_LOCK_ENTRIES = 1000;
+
+// Who is asking. The tunnel connects from this Mac and names the real caller in cf-connecting-ip;
+// that header is believed only on connections from this Mac. IPv6 callers are counted by /64 network.
+function clientKey(req) {
+  let ip = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const forwarded = String(req.headers['cf-connecting-ip'] || '');
+  if ((ip === '::1' || ip.startsWith('127.')) && net.isIP(forwarded)) ip = forwarded.replace(/^::ffff:/i, '');
+  if (!net.isIPv6(ip)) return ip;
+  const [head, tail] = ip.toLowerCase().split('::').map((half) => half.split(':').filter(Boolean));
+  const groups = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
+}
+
+// Entries older than the wait are forgotten.
+function loadLocks() {
+  try {
+    const all = JSON.parse(fs.readFileSync(LOCKS_FILE, 'utf8'));
+    return Object.fromEntries(Object.entries(all).filter(([, e]) => Date.now() - e.last < LOCK_MS));
+  } catch {
+    return {};
+  }
+}
+
+function saveLocks(locks) {
+  const newest = Object.entries(locks).sort(([, a], [, b]) => b.last - a.last).slice(0, MAX_LOCK_ENTRIES);
+  fs.mkdirSync(path.dirname(LOCKS_FILE), { recursive: true });
+  fs.writeFileSync(LOCKS_FILE, JSON.stringify(Object.fromEntries(newest), null, 2), { mode: 0o600 });
+}
+
+// True if the code is right and the caller may use it. Otherwise answers the request.
+// Everything here is synchronous, so requests sent at the same moment can't get extra tries.
+function checkPairCode(req, res, code) {
+  const key = clientKey(req);
+  const locks = loadLocks();
+  const entry = locks[key];
+  const refuse = (status, error) => {
+    sendJson(res, status, { ok: false, error });
+    return false;
+  };
+  const wait = (since) => {
+    const seconds = Math.max(1, Math.ceil((since + LOCK_MS - Date.now()) / 1000));
+    res.setHeader('retry-after', String(seconds));
+    return refuse(429, `too many wrong pairing codes; try again in ${Math.ceil(seconds / 60)} minutes`);
+  };
+  if (entry && entry.fails >= MAX_TRIES) return wait(entry.last);
+  if (!code) return refuse(403, 'wrong pairing code');
+  if (safeEqual(code, cfg.pairCode)) {
+    if (entry) {
+      delete locks[key];
+      saveLocks(locks);
+    }
+    return true;
+  }
+  const fails = (entry ? entry.fails : 0) + 1;
+  locks[key] = { fails, last: Date.now() };
+  saveLocks(locks);
+  if (fails < MAX_TRIES) return refuse(403, `wrong pairing code; ${MAX_TRIES - fails} tries left`);
+  console.log(`${new Date().toISOString()} ${key} blocked after ${MAX_TRIES} wrong pairing codes`);
+  return wait(locks[key].last);
 }
 
 async function handleMessagesList(req, res) {
-  if (!requirePairCode(req.headers['x-pair-code'])) {
-    return sendJson(res, 403, { ok: false, error: 'wrong pairing code' });
-  }
+  if (!checkPairCode(req, res, req.headers['x-pair-code'])) return;
   const msgs = loadMsgs().slice().reverse();
   sendJson(res, 200, { ok: true, unacked: unackedCount(msgs), messages: msgs, connections: loadConns() });
 }
 
 async function handleMessagesAck(req, res) {
   const body = await readJson(req);
-  if (!requirePairCode(body.pairCode)) {
-    return sendJson(res, 403, { ok: false, error: 'wrong pairing code' });
-  }
+  if (!checkPairCode(req, res, body.pairCode)) return;
   const ids = new Set(Array.isArray(body.ids) ? body.ids.map(String) : []);
   const msgs = loadMsgs();
   for (const m of msgs) {
