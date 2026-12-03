@@ -135,7 +135,7 @@ function safeEqual(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-function readJson(req) {
+function readRaw(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -149,20 +149,50 @@ function readJson(req) {
         chunks.push(c);
       }
     });
-    req.on('end', () => {
-      let value;
-      try {
-        value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-      } catch {
-        return reject(Object.assign(new Error('invalid JSON'), { status: 400 }));
-      }
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-        return reject(Object.assign(new Error('body must be a JSON object'), { status: 400 }));
-      }
-      resolve(value);
-    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+async function readJson(req) {
+  return parseJson(await readRaw(req));
+}
+
+function parseJson(text) {
+  let value;
+  try {
+    value = JSON.parse(text || '{}');
+  } catch {
+    throw Object.assign(new Error('invalid JSON'), { status: 400 });
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw Object.assign(new Error('body must be a JSON object'), { status: 400 });
+  }
+  return value;
+}
+
+// What senders may post: JSON, a web form, or plain text (the message; title, source and status in the
+// query string). Anything else is read as JSON.
+async function readSenderBody(req) {
+  const text = await readRaw(req);
+  const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  // curl -d labels everything as a form, so JSON and bare text sent that way still work.
+  if (type === 'application/x-www-form-urlencoded' && !text.trimStart().startsWith('{')) {
+    const form = Object.fromEntries(new URLSearchParams(text));
+    const named = ['title', 'body', 'message', 'text', 'source', 'status'].some((key) => key in form);
+    return named ? form : { body: text };
+  }
+  if (type === 'text/plain') {
+    const query = new URL(req.url, 'http://localhost').searchParams;
+    return { ...Object.fromEntries(query), body: text };
+  }
+  return parseJson(text);
+}
+
+// The notify token, in either header. Never in the address, where it would end up in logs.
+function hasNotifyToken(req) {
+  const bearer = /^Bearer +(.+)$/i.exec(req.headers.authorization || '');
+  return safeEqual(req.headers['x-notify-token'] || (bearer && bearer[1]), cfg.notifyToken);
 }
 
 function sendJson(res, status, obj) {
@@ -226,10 +256,8 @@ async function handleMessagesAck(req, res) {
 }
 
 async function handleNotify(req, res) {
-  if (!safeEqual(req.headers['x-notify-token'], cfg.notifyToken)) {
-    return sendJson(res, 403, { ok: false, error: 'bad token' });
-  }
-  const body = await readJson(req);
+  if (!hasNotifyToken(req)) return sendJson(res, 403, { ok: false, error: 'bad token' });
+  const body = await readSenderBody(req);
   const { source, status } = readSender(body);
   const secure = isSecureRequest(req);
   if (source) touchConn(source, status, secure);
@@ -237,7 +265,7 @@ async function handleNotify(req, res) {
   const message = {
     id: crypto.randomUUID(),
     title: String(body.title || '').trim().slice(0, 120) || 'Task finished',
-    body: String(body.body || '').trim().slice(0, 1000),
+    body: String(body.body || body.message || body.text || '').trim().slice(0, 1000),
     createdAt: new Date().toISOString(),
     acked: false,
     secure,
@@ -279,10 +307,8 @@ async function handleNotify(req, res) {
 
 // Updates a connection's status without sending a notification.
 async function handleStatus(req, res) {
-  if (!safeEqual(req.headers['x-notify-token'], cfg.notifyToken)) {
-    return sendJson(res, 403, { ok: false, error: 'bad token' });
-  }
-  const { source, status } = readSender(await readJson(req));
+  if (!hasNotifyToken(req)) return sendJson(res, 403, { ok: false, error: 'bad token' });
+  const { source, status } = readSender(await readSenderBody(req));
   if (!source) return sendJson(res, 400, { ok: false, error: 'source is required' });
   touchConn(source, status, isSecureRequest(req));
   sendJson(res, 200, { ok: true });

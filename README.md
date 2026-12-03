@@ -57,6 +57,36 @@ Quick-tunnel addresses change when `cloudflared` restarts. If that happens, open
 scripts/notify.sh "Task done" "ctf-sandbox image built and tested"
 ```
 
+## Connect AI assistants and agents
+
+`sender/si_push.py` (Python 3.8 or newer, nothing to install) works on macOS, Windows and Linux. On the computer that runs the server it needs no setup. On another computer, copy the file there and run it with `setup`, which asks for the server address and the notify token (hidden) and saves them for that computer only.
+
+| Tool | How it reports | Print what to paste | Tried with the real tool |
+|---|---|---|---|
+| Claude Code | lifecycle hooks | `si_push.py snippet claude-code` | Yes (2.1.336) |
+| Apps that accept MCP servers (for example Claude Desktop) | `send_notification` and `set_status` tools | `si_push.py snippet mcp` | Yes, with Claude Code as the client only |
+| Gemini CLI | lifecycle hooks | `si_push.py snippet gemini-cli` | No |
+| Codex CLI | `notify` program (finished turns only) | `si_push.py snippet codex` | No |
+| Custom GPT in ChatGPT | Action over the https tunnel: `docs/chatgpt-action.yaml` | | No |
+| Any command line agent or script | `si_push.py run -- COMMAND ...` or `si_push.py send "Title" "Body"` | | Yes |
+| Anything that can make a web request | see below | | Yes |
+
+`snippet` only prints. Paste it into the tool's own settings yourself. With MCP the assistant decides when to call the tool, so tell it to (for example "notify me when you're done"). Hooks and `notify` fire by themselves.
+
+Hooks send: an alert when a turn finishes or fails, a green bubble while working and a yellow one while the tool waits for permission (no alert). The message holds the folder name, never your prompt or the reply. A tool's "finished" event fires at the end of every turn, including one that ends by asking you something.
+
+### Web requests
+
+`POST /api/notify` (alert) or `POST /api/status` (bubble only). Send the notify token as `Authorization: Bearer <token>` or `x-notify-token`, never in the address.
+
+- JSON: `{"title": "...", "body": "...", "source": "...", "status": "ok"}` (`message` or `text` also work for `body`)
+- Web form: the same names as fields
+- Plain text (`content-type: text/plain`): the text is the message; `title`, `source` and `status` go in the query string
+
+There is no email, SMS or MQTT input. Anyone holding the notify token can send, from any computer. To revoke it, run `npm run setup` again and set up each computer again.
+
+Tests: `python3 -m unittest discover sender` (uses a temporary copy of the server and made-up secrets).
+
 ## Connection bubbles
 
 Give a sender a name and it gets its own bubble on the app's home screen, created the first time it reports in. Any holder of the notify token can create one.
