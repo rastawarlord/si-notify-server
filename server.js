@@ -289,6 +289,11 @@ async function handleStatus(req, res) {
 }
 
 const server = http.createServer(async (req, res) => {
+  // One line per request. Never headers, bodies or query strings: they can hold codes and tokens.
+  res.on('finish', () => {
+    const path = req.url.split('?')[0].slice(0, 80);
+    console.log(`${new Date().toISOString()} ${req.socket.remoteAddress} ${req.method} ${path} ${res.statusCode}`);
+  });
   if (!isLocalPeer(req.socket.remoteAddress)) return sendJson(res, 403, { ok: false, error: 'local network only' });
   try {
     const url = new URL(req.url, 'http://localhost');

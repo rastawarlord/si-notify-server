@@ -2,6 +2,7 @@
 
 ## 2026-12-03
 
+- Request log: time, address, method, path and result for each request. No codes, tokens or message text.
 - Messages and connections record `secure: false` when the sender reached the server over plain http from another machine.
 - Fixed: a JSON body of `null` caused a server error, and a list was accepted as a message. Both now get a 400.
 - Fixed: a blank title produced an empty message. It now reads "Task finished".
