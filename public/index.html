@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="SI Push">
+  <meta name="theme-color" content="#1f1f1f">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <title>SI Push</title>
+  <style>
+    :root { color-scheme: light dark; font-family: -apple-system, system-ui, sans-serif; }
+    body { margin: 0; padding: 24px; max-width: 480px; margin-inline: auto; line-height: 1.45; }
+    h1 { font-size: 1.4rem; margin: 0 0 12px; }
+    p { margin: 0 0 12px; }
+    input { width: 100%; box-sizing: border-box; font-size: 1.05rem; padding: 12px; border-radius: 10px; border: 1px solid #888; }
+    button { width: 100%; font-size: 1.05rem; padding: 14px; border-radius: 12px; border: 0; background: #d97757; color: #fff; font-weight: 600; margin-top: 12px; }
+    button:disabled { opacity: .5; }
+    #status { margin-top: 16px; padding: 12px; border-radius: 10px; background: rgba(127,127,127,.12); white-space: pre-wrap; }
+    .hint { font-size: .92rem; opacity: .8; }
+  </style>
+</head>
+<body>
+  <h1>SI Push</h1>
+  <p>Get one notification on this iPhone when a task is finished.</p>
+  <p class="hint">On iPhone, first tap <b>Share</b> then <b>Add to Home Screen</b>. Open the app from the new icon, then continue here.</p>
+
+  <label for="code" class="hint">Pairing code</label>
+  <input id="code" type="password" autocomplete="off" autocapitalize="off" placeholder="Enter the code you chose">
+  <button id="enable">Enable notifications</button>
+
+  <div id="status">Not subscribed yet.</div>
+
+  <h2 style="font-size:1.15rem;margin:24px 0 8px;">Task messages</h2>
+  <p class="hint" id="msgCount">Nothing yet.</p>
+  <div id="messages"></div>
+  <button id="ackAll" style="display:none;background:#555;">Acknowledge all</button>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const button = document.getElementById('enable');
+    const say = (msg) => { statusEl.textContent = msg; };
+
+    function b64ToUint8(base64) {
+      const pad = '='.repeat((4 - (base64.length % 4)) % 4);
+      const raw = atob((base64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+      return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    }
+
+    async function enable() {
+      const code = document.getElementById('code').value.trim();
+      if (!code) return say('Enter the pairing code first.');
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        return say('This browser cannot receive push. On iPhone, open the app from the Home Screen icon (iOS 16.4 or later).');
+      }
+      button.disabled = true;
+      try {
+        say('Asking for permission…');
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+          return say('Notifications are not allowed. Turn them on in Settings, then try again.');
+        }
+        const reg = await navigator.serviceWorker.register('/sw.js');
+        await navigator.serviceWorker.ready;
+        const { key } = await (await fetch('/api/vapid-public-key')).json();
+        const existing = await reg.pushManager.getSubscription();
+        if (existing) await existing.unsubscribe();
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: b64ToUint8(key),
+        });
+        const res = await fetch('/api/subscribe', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ pairCode: code, subscription: sub.toJSON() }),
+        });
+        const body = await res.json();
+        if (!res.ok || !body.ok) {
+          await sub.unsubscribe();
+          return say(`Not paired: ${body.error || 'unknown error'}`);
+        }
+        localStorage.setItem('pairCode', code);
+        say('Paired. You will get a notification here when a task is finished.');
+        loadMessages();
+      } catch (err) {
+        say(`Failed: ${err.message || err}`);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    button.addEventListener('click', enable);
+
+    // Message list: shows every task message, newest first, until acknowledged.
+    const msgEl = document.getElementById('messages');
+    const countEl = document.getElementById('msgCount');
+    const ackAllBtn = document.getElementById('ackAll');
+
+    function fmtTime(iso) {
+      return new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+    }
+
+    function renderMessages(list) {
+      msgEl.textContent = '';
+      for (const m of list) {
+        const card = document.createElement('div');
+        card.style.cssText = 'padding:12px;margin-bottom:10px;border-radius:10px;background:rgba(127,127,127,.12);' +
+          (m.acked ? 'opacity:.55;' : 'border-left:4px solid #d97757;');
+        const title = document.createElement('div');
+        title.style.fontWeight = '600';
+        title.textContent = m.title;
+        const body = document.createElement('div');
+        body.style.whiteSpace = 'pre-wrap';
+        body.textContent = m.body;
+        const meta = document.createElement('div');
+        meta.className = 'hint';
+        meta.textContent = fmtTime(m.createdAt) + (m.acked ? ' · acknowledged' : '');
+        card.append(title, body, meta);
+        if (!m.acked) {
+          const b = document.createElement('button');
+          b.textContent = 'Acknowledge';
+          b.style.marginTop = '8px';
+          b.addEventListener('click', () => ack([m.id]));
+          card.append(b);
+        }
+        msgEl.append(card);
+      }
+    }
+
+    async function loadMessages() {
+      const code = localStorage.getItem('pairCode');
+      if (!code) return;
+      try {
+        const res = await fetch('/api/messages', { headers: { 'x-pair-code': code } });
+        const body = await res.json();
+        if (!res.ok || !body.ok) {
+          if (res.status === 403) localStorage.removeItem('pairCode');
+          return;
+        }
+        renderMessages(body.messages);
+        countEl.textContent = body.unacked
+          ? `${body.unacked} waiting for you to acknowledge.`
+          : 'All acknowledged.';
+        ackAllBtn.style.display = body.unacked ? '' : 'none';
+        if ('clearAppBadge' in navigator && !body.unacked) navigator.clearAppBadge().catch(() => {});
+      } catch {
+        countEl.textContent = 'Could not reach the server. Check the Mac is awake.';
+      }
+    }
+
+    async function ack(ids, all = false) {
+      const pairCode = localStorage.getItem('pairCode');
+      if (!pairCode) return;
+      await fetch('/api/messages/ack', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pairCode, ids, all }),
+      });
+      loadMessages();
+    }
+
+    ackAllBtn.addEventListener('click', () => ack([], true));
+    loadMessages();
+    setInterval(() => { if (document.visibilityState === 'visible') loadMessages(); }, 20000);
+  </script>
+</body>
+</html>

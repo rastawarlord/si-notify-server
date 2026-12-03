@@ -1,0 +1,291 @@
+// super-intelligent-push-server: sends a Web Push to subscribed iPhones when a task or AI agent run is finished.
+// Listens on 127.0.0.1 only. The public HTTPS address comes from a tunnel (see README).
+'use strict';
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const webpush = require('web-push');
+
+const SECRETS = path.join(os.homedir(), '.config', 'secrets', 'super-intelligent-push.json');
+const SUBS_FILE = path.join(__dirname, 'data', 'subscriptions.json');
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const HOST = '127.0.0.1';
+const PORT = Number(process.env.PORT || 8787);
+const MAX_BODY = 64 * 1024;
+
+const cfg = loadConfig();
+webpush.setVapidDetails(cfg.vapidSubject, cfg.vapidPublic, cfg.vapidPrivate);
+
+function loadConfig() {
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(SECRETS, 'utf8'));
+  } catch (err) {
+    console.error(`Cannot read ${SECRETS}. Run: npm run setup`);
+    process.exit(1);
+  }
+  for (const key of ['vapidPublic', 'vapidPrivate', 'vapidSubject', 'notifyToken', 'pairCode']) {
+    if (!raw[key]) {
+      console.error(`${SECRETS} is missing "${key}". Run: npm run setup`);
+      process.exit(1);
+    }
+  }
+  return raw;
+}
+
+function loadSubs() {
+  try {
+    return JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+function saveSubs(subs) {
+  fs.mkdirSync(path.dirname(SUBS_FILE), { recursive: true });
+  fs.writeFileSync(SUBS_FILE, JSON.stringify(subs, null, 2), { mode: 0o600 });
+}
+
+const MSGS_FILE = path.join(__dirname, 'data', 'messages.json');
+const MAX_MSGS = 200;
+
+function loadMsgs() {
+  try {
+    return JSON.parse(fs.readFileSync(MSGS_FILE, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+function saveMsgs(msgs) {
+  fs.mkdirSync(path.dirname(MSGS_FILE), { recursive: true });
+  fs.writeFileSync(MSGS_FILE, JSON.stringify(msgs.slice(-MAX_MSGS), null, 2), { mode: 0o600 });
+}
+
+// AI tools and scripts that have reported in, one entry per name.
+const CONNS_FILE = path.join(__dirname, 'data', 'connections.json');
+const MAX_CONNS = 50;
+const STATUSES = ['ok', 'working', 'waiting', 'error'];
+
+function loadConns() {
+  try {
+    return JSON.parse(fs.readFileSync(CONNS_FILE, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+// Reads the optional sender name and status. Throws on a status we don't know.
+function readSender(body) {
+  const source = String(body.source || '').trim().slice(0, 40);
+  const status = String(body.status || 'ok');
+  if (!STATUSES.includes(status)) {
+    throw Object.assign(new Error(`status must be one of: ${STATUSES.join(', ')}`), { status: 400 });
+  }
+  return { source, status };
+}
+
+// Records that a sender was heard from. A new name creates a new connection.
+function touchConn(name, status) {
+  const conns = loadConns();
+  const entry = { name, status, lastSeen: new Date().toISOString() };
+  const i = conns.findIndex((c) => c.name === name);
+  if (i >= 0) conns[i] = entry;
+  else conns.push(entry);
+  // Over the limit, drop the ones heard from longest ago.
+  while (conns.length > MAX_CONNS) {
+    const oldest = conns.reduce((a, b) => (a.lastSeen <= b.lastSeen ? a : b));
+    conns.splice(conns.indexOf(oldest), 1);
+  }
+  fs.mkdirSync(path.dirname(CONNS_FILE), { recursive: true });
+  fs.writeFileSync(CONNS_FILE, JSON.stringify(conns, null, 2), { mode: 0o600 });
+}
+
+function unackedCount(msgs) {
+  return msgs.filter((m) => !m.acked).length;
+}
+
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a || ''));
+  const y = Buffer.from(String(b || ''));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        // Reject, but keep draining so the 413 response can still be sent.
+        if (size - c.length <= MAX_BODY) reject(Object.assign(new Error('body too large'), { status: 413 }));
+        chunks.length = 0;
+      } else {
+        chunks.push(c);
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+      } catch {
+        reject(Object.assign(new Error('invalid JSON'), { status: 400 }));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, obj) {
+  res.writeHead(status, {
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+  });
+  res.end(JSON.stringify(obj));
+}
+
+function serveFile(res, file, type) {
+  fs.readFile(path.join(PUBLIC_DIR, file), (err, data) => {
+    if (err) {
+      res.writeHead(404);
+      return res.end('not found');
+    }
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
+    res.end(data);
+  });
+}
+
+async function handleSubscribe(req, res) {
+  const body = await readJson(req);
+  if (!safeEqual(body.pairCode, cfg.pairCode)) {
+    return sendJson(res, 403, { ok: false, error: 'wrong pairing code' });
+  }
+  const sub = body.subscription;
+  if (!sub || typeof sub.endpoint !== 'string' || !sub.endpoint.startsWith('https://') || !sub.keys) {
+    return sendJson(res, 400, { ok: false, error: 'invalid subscription' });
+  }
+  const subs = loadSubs().filter((s) => s.endpoint !== sub.endpoint);
+  subs.push(sub);
+  saveSubs(subs);
+  sendJson(res, 200, { ok: true, subscriptions: subs.length });
+}
+
+function requirePairCode(code) {
+  return safeEqual(code, cfg.pairCode);
+}
+
+async function handleMessagesList(req, res) {
+  if (!requirePairCode(req.headers['x-pair-code'])) {
+    return sendJson(res, 403, { ok: false, error: 'wrong pairing code' });
+  }
+  const msgs = loadMsgs().slice().reverse();
+  sendJson(res, 200, { ok: true, unacked: unackedCount(msgs), messages: msgs, connections: loadConns() });
+}
+
+async function handleMessagesAck(req, res) {
+  const body = await readJson(req);
+  if (!requirePairCode(body.pairCode)) {
+    return sendJson(res, 403, { ok: false, error: 'wrong pairing code' });
+  }
+  const ids = new Set(Array.isArray(body.ids) ? body.ids.map(String) : []);
+  const msgs = loadMsgs();
+  for (const m of msgs) {
+    if (body.all || ids.has(m.id)) m.acked = true;
+  }
+  saveMsgs(msgs);
+  sendJson(res, 200, { ok: true, unacked: unackedCount(msgs) });
+}
+
+async function handleNotify(req, res) {
+  if (!safeEqual(req.headers['x-notify-token'], cfg.notifyToken)) {
+    return sendJson(res, 403, { ok: false, error: 'bad token' });
+  }
+  const body = await readJson(req);
+  const { source, status } = readSender(body);
+  if (source) touchConn(source, status);
+  const msgs = loadMsgs();
+  const message = {
+    id: crypto.randomUUID(),
+    title: String(body.title || 'Task finished').slice(0, 120),
+    body: String(body.body || '').slice(0, 1000),
+    createdAt: new Date().toISOString(),
+    acked: false,
+    ...(source ? { source } : {}),
+  };
+  msgs.push(message);
+  saveMsgs(msgs);
+
+  const payload = JSON.stringify({
+    id: message.id,
+    title: message.title,
+    body: message.body.slice(0, 300),
+    unacked: unackedCount(msgs),
+    url: '/',
+  });
+
+  const subs = loadSubs();
+  let sent = 0;
+  let removed = 0;
+  const keep = [];
+  for (const sub of subs) {
+    try {
+      await webpush.sendNotification(sub, payload, { TTL: 3600, urgency: 'normal' });
+      sent += 1;
+      keep.push(sub);
+    } catch (err) {
+      // 404 or 410 means the subscription is gone (for example, the app was removed). Drop it.
+      if (err.statusCode === 404 || err.statusCode === 410) {
+        removed += 1;
+      } else {
+        keep.push(sub);
+        console.error('push failed:', err.statusCode || err.message);
+      }
+    }
+  }
+  if (removed) saveSubs(keep);
+  sendJson(res, 200, { ok: sent > 0 || subs.length === 0, sent, removed, subscriptions: keep.length });
+}
+
+// Updates a connection's status without sending a notification.
+async function handleStatus(req, res) {
+  if (!safeEqual(req.headers['x-notify-token'], cfg.notifyToken)) {
+    return sendJson(res, 403, { ok: false, error: 'bad token' });
+  }
+  const { source, status } = readSender(await readJson(req));
+  if (!source) return sendJson(res, 400, { ok: false, error: 'source is required' });
+  touchConn(source, status);
+  sendJson(res, 200, { ok: true });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || HOST}`);
+  try {
+    if (req.method === 'GET' && url.pathname === '/') return serveFile(res, 'index.html', 'text/html; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/sw.js') return serveFile(res, 'sw.js', 'text/javascript; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/manifest.webmanifest') {
+      return serveFile(res, 'manifest.webmanifest', 'application/manifest+json');
+    }
+    if (req.method === 'GET' && url.pathname === '/api/health') return sendJson(res, 200, { ok: true });
+    if (req.method === 'GET' && url.pathname === '/api/vapid-public-key') {
+      return sendJson(res, 200, { key: cfg.vapidPublic });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/subscribe') return await handleSubscribe(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/notify') return await handleNotify(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/status') return await handleStatus(req, res);
+    if (req.method === 'GET' && url.pathname === '/api/messages') return await handleMessagesList(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/messages/ack') return await handleMessagesAck(req, res);
+    res.writeHead(404);
+    res.end('not found');
+  } catch (err) {
+    const status = err.status || 500;
+    if (status === 500) console.error(err);
+    sendJson(res, status, { ok: false, error: status === 500 ? 'server error' : err.message });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`super-intelligent-push-server listening on http://${HOST}:${PORT}`);
+});

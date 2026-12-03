@@ -1,0 +1,17 @@
+{
+  "name": "super-intelligent-push-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Receives a push on the user's iPhone when a task or AI agent run is finished. Runs on the Mac; served over HTTPS through a tunnel.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "setup": "node scripts/setup.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
+}
