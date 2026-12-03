@@ -1,5 +1,6 @@
 // super-intelligent-push-server: sends a Web Push to subscribed iPhones when a task or AI agent run is finished.
-// Listens on 127.0.0.1 only. The public HTTPS address comes from a tunnel (see README).
+// Listens on 127.0.0.1 unless started with LAN=1, which also accepts devices on the home network over
+// plain http. The public HTTPS address comes from a tunnel (see README).
 'use strict';
 
 const http = require('node:http');
@@ -12,7 +13,8 @@ const webpush = require('web-push');
 const SECRETS = path.join(os.homedir(), '.config', 'secrets', 'super-intelligent-push.json');
 const SUBS_FILE = path.join(__dirname, 'data', 'subscriptions.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const HOST = '127.0.0.1';
+const LAN = process.env.LAN === '1';
+const HOST = LAN ? '0.0.0.0' : '127.0.0.1';
 const PORT = Number(process.env.PORT || 8787);
 const MAX_BODY = 64 * 1024;
 
@@ -89,9 +91,9 @@ function readSender(body) {
 }
 
 // Records that a sender was heard from. A new name creates a new connection.
-function touchConn(name, status) {
+function touchConn(name, status, secure) {
   const conns = loadConns();
-  const entry = { name, status, lastSeen: new Date().toISOString() };
+  const entry = { name, status, lastSeen: new Date().toISOString(), secure };
   const i = conns.findIndex((c) => c.name === name);
   if (i >= 0) conns[i] = entry;
   else conns.push(entry);
@@ -102,6 +104,25 @@ function touchConn(name, status) {
   }
   fs.mkdirSync(path.dirname(CONNS_FILE), { recursive: true });
   fs.writeFileSync(CONNS_FILE, JSON.stringify(conns, null, 2), { mode: 0o600 });
+}
+
+// This Mac and private (home network) addresses only, even if the Mac gets a public one.
+function isLocalPeer(address) {
+  const ip = String(address || '').replace(/^::ffff:/, '');
+  return ip === '::1' || /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+}
+
+// A request from another machine arrived here as plain http. Loopback is this Mac or the https tunnel.
+function isSecureRequest(req) {
+  const ip = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  return ip === '::1' || ip.startsWith('127.') || lanAddresses().includes(ip);
+}
+
+function lanAddresses() {
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .filter((n) => n.family === 'IPv4' && !n.internal && isLocalPeer(n.address))
+    .map((n) => n.address);
 }
 
 function unackedCount(msgs) {
@@ -129,11 +150,16 @@ function readJson(req) {
       }
     });
     req.on('end', () => {
+      let value;
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+        value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
       } catch {
-        reject(Object.assign(new Error('invalid JSON'), { status: 400 }));
+        return reject(Object.assign(new Error('invalid JSON'), { status: 400 }));
       }
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        return reject(Object.assign(new Error('body must be a JSON object'), { status: 400 }));
+      }
+      resolve(value);
     });
     req.on('error', reject);
   });
@@ -205,14 +231,16 @@ async function handleNotify(req, res) {
   }
   const body = await readJson(req);
   const { source, status } = readSender(body);
-  if (source) touchConn(source, status);
+  const secure = isSecureRequest(req);
+  if (source) touchConn(source, status, secure);
   const msgs = loadMsgs();
   const message = {
     id: crypto.randomUUID(),
-    title: String(body.title || 'Task finished').slice(0, 120),
-    body: String(body.body || '').slice(0, 1000),
+    title: String(body.title || '').trim().slice(0, 120) || 'Task finished',
+    body: String(body.body || '').trim().slice(0, 1000),
     createdAt: new Date().toISOString(),
     acked: false,
+    secure,
     ...(source ? { source } : {}),
   };
   msgs.push(message);
@@ -256,13 +284,14 @@ async function handleStatus(req, res) {
   }
   const { source, status } = readSender(await readJson(req));
   if (!source) return sendJson(res, 400, { ok: false, error: 'source is required' });
-  touchConn(source, status);
+  touchConn(source, status, isSecureRequest(req));
   sendJson(res, 200, { ok: true });
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || HOST}`);
+  if (!isLocalPeer(req.socket.remoteAddress)) return sendJson(res, 403, { ok: false, error: 'local network only' });
   try {
+    const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/') return serveFile(res, 'index.html', 'text/html; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/sw.js') return serveFile(res, 'sw.js', 'text/javascript; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/manifest.webmanifest') {
@@ -287,5 +316,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`super-intelligent-push-server listening on http://${HOST}:${PORT}`);
+  console.log(`super-intelligent-push-server listening on http://127.0.0.1:${PORT}`);
+  if (LAN) {
+    for (const ip of lanAddresses()) console.log(`home network (not encrypted): http://${ip}:${PORT}`);
+  }
 });

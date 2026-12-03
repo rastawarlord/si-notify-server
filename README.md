@@ -4,7 +4,7 @@ Sends one push notification to your iPhone when a task is finished. Any AI assis
 
 ## How it works
 
-- `server.js` runs on `127.0.0.1:8787` and serves a small page that your iPhone adds to its Home Screen.
+- `server.js` runs on `127.0.0.1:8787` (optionally also on your home network, see below) and serves a small page that your iPhone adds to its Home Screen.
 - The iPhone subscribes once, using the pairing code you chose. The subscription is stored in `data/subscriptions.json` (gitignored).
 - `scripts/notify.sh` sends one push. The sender calls it once, as the last step, only when a task has concluded.
 - Secrets (VAPID keys, notify token, pairing code) are in `~/.config/secrets/super-intelligent-push.json`, mode 600. Nothing secret is in the repo.
@@ -34,6 +34,14 @@ cloudflared tunnel --url http://127.0.0.1:8787
 ```
 
 Copy the `https://….trycloudflare.com` address it prints.
+
+## Home network access
+
+`npm run start:lan` (instead of `npm start`) also accepts devices on your home network at `http://<Mac address>:8787`. The startup log prints the address. Only private network addresses are accepted.
+
+Senders and messages that arrive this way are marked **Not secure** in the app.
+
+This traffic is **not encrypted**. Anyone who can watch your network can read the pairing code, the notify token and the messages. Don't use it on shared or public Wi-Fi. The iPhone web page still needs the HTTPS tunnel; the native app can use the home network address.
 
 ## Pair the iPhone
 

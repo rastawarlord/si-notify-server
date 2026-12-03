@@ -2,6 +2,10 @@
 
 ## 2026-12-03
 
+- Messages and connections record `secure: false` when the sender reached the server over plain http from another machine.
+- Fixed: a JSON body of `null` caused a server error, and a list was accepted as a message. Both now get a 400.
+- Fixed: a blank title produced an empty message. It now reads "Task finished".
+- Optional home network access: `npm run start:lan` listens on the network over plain http, for private addresses only.
 - Web push server with pairing, message list, acknowledge, and `scripts/notify.sh`.
 - Renamed to super-intelligent-push-server with tool-neutral wording. The secrets file is now `~/.config/secrets/super-intelligent-push.json`.
 - The web app shows the name **SI Push**.
