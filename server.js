@@ -825,6 +825,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/') return serveFile(res, 'index.html', 'text/html; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/words.js') return serveFile(res, 'words.js', 'text/javascript; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/messageText.js') return serveFile(res, 'messageText.js', 'text/javascript; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/sw.js') return serveFile(res, 'sw.js', 'text/javascript; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/manifest.webmanifest') {
       return serveFile(res, 'manifest.webmanifest', 'application/manifest+json');

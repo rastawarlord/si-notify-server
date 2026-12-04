@@ -5,7 +5,7 @@ import os
 import subprocess
 import unittest
 
-from harness import ROOT
+from harness import ROOT, ServerCase
 
 MODULE = os.path.join(ROOT, "public", "messageText.js")
 
@@ -37,6 +37,13 @@ class MessageTextTest(unittest.TestCase):
     def test_a_message_without_a_body_gives_title_and_time_only(self):
         text = format_messages([{"title": "Ping", "body": "", "createdAt": "2026-12-04T09:30:00Z"}])
         self.assertEqual(text, "Ping\n12/4/26, 9:30 AM")
+
+
+class MessageTextServedTest(ServerCase):
+    def test_the_page_can_load_the_text_format(self):
+        status, _, body = self.request("/messageText.js")
+        self.assertEqual(status, 200)
+        self.assertIn("formatMessages", body if isinstance(body, str) else body.decode("utf-8"))
 
 
 if __name__ == "__main__":
