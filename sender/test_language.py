@@ -75,6 +75,22 @@ class WordsTest(unittest.TestCase):
         for name in re.findall(r"data-i18n(?:-html|-placeholder)?=\"(\w+)\"", page) + re.findall(r"\bt\('(\w+)'", page):
             self.assertIn(name, english)
 
+    def test_the_message_action_labels_exist_in_both_languages(self):
+        code = ("global.navigator={language:'en'};global.document={documentElement:{},querySelectorAll:()=>[]};"
+                "const fs=require('fs');eval(fs.readFileSync('public/words.js','utf8')+';console.log(JSON.stringify(WORDS))')")
+        words = json.loads(subprocess.check_output(["node", "-e", code], cwd=ROOT).decode("utf-8"))
+        plain = ["selectMode", "selectAll", "cancel", "archive", "clear", "acknowledge", "pin", "unpin", "share",
+                 "copy", "delete", "restore", "deleteForever", "undo", "tabMessages", "tabArchive", "tabTrash",
+                 "emptyArchive", "emptyTrash"]
+        with_number = ["selectedCount", "confirmDeleteForever", "movedToTrash", "copied", "notAcked", "daysLeft"]
+        for language in ("en", "zh-Hans"):
+            for name in plain + with_number:
+                self.assertIn(name, words[language], (language, name))
+            for name in plain:
+                self.assertNotIn("{0}", words[language][name], (language, name))
+            for name in with_number:
+                self.assertEqual(words[language][name].count("{0}"), 1, (language, name))
+
 
 if __name__ == "__main__":
     unittest.main()
