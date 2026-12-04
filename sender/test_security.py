@@ -133,5 +133,28 @@ class HelperScriptsTest(ServerCase):
             self.assertEqual(f.read(), "untouched")
 
 
+class HostileInputTest(ServerCase):
+    """Found by stress testing on 2026-12-04: these were answered with a server error and a stack trace."""
+
+    def test_an_address_that_cannot_be_read_is_a_bad_request(self):
+        for path in ("//", "//[", "///"):
+            self.assertEqual(self.request(path)[0], 400, path)
+        self.assertEqual(self.request("/api/health")[0], 200)
+
+    def test_values_that_cannot_become_text_are_no_server_error(self):
+        trap = {"toString": 1, "valueOf": 1}
+        token = {"x-notify-token": TOKEN}
+        calls = [("/api/notify", {"title": trap, "body": trap, "source": trap}, token),
+                 ("/api/status", {"source": trap, "status": trap}, token),
+                 ("/api/messages/ack", {"pairCode": trap}, {}),
+                 ("/api/messages/ack", {"pairCode": PAIR, "ids": [trap, [trap]]}, {}),
+                 ("/api/mute", {"pairCode": PAIR, "sender": trap, "muted": True}, {}),
+                 ("/api/quiet", {"pairCode": PAIR, "on": True, "start": trap, "end": "07:00", "timeZone": trap}, {})]
+        for path, body, headers in calls:
+            self.assertLess(self.request(path, body, headers)[0], 500, (path, body))
+        with open(self.log) as f:
+            self.assertNotIn("TypeError", f.read())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -297,7 +297,8 @@ async function readJson(req) {
 function parseJson(text) {
   let value;
   try {
-    value = JSON.parse(text || '{}');
+    // Fields with these names would stop a value being turned into text, and no request needs them.
+    value = JSON.parse(text || '{}', (key, v) => (key === 'toString' || key === 'valueOf' ? undefined : v));
   } catch {
     throw Object.assign(new Error('invalid JSON'), { status: 400 });
   }
@@ -786,7 +787,12 @@ const server = http.createServer(async (req, res) => {
   if (!isLocalPeer(req.socket.remoteAddress)) return sendJson(res, 403, { ok: false, error: 'local network only' });
   if (cameThroughTunnel(req) && !req.url.startsWith('/api/health')) host.countRequest();
   try {
-    const url = new URL(req.url, 'http://localhost');
+    let url;
+    try {
+      url = new URL(req.url, 'http://localhost');
+    } catch {
+      return sendJson(res, 400, { ok: false, error: 'bad address' });
+    }
     if (req.method === 'GET' && url.pathname === '/') return serveFile(res, 'index.html', 'text/html; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/words.js') return serveFile(res, 'words.js', 'text/javascript; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/sw.js') return serveFile(res, 'sw.js', 'text/javascript; charset=utf-8');

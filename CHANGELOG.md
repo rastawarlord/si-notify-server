@@ -9,6 +9,7 @@ Security (from a review of the code and tests against a throwaway server):
 - Protective browser headers, including a content security policy.
 - Push subscriptions only to known push services, at most 20.
 - The sender's temporary status file no longer follows links.
+- Found by stress testing: unreadable request addresses and values that cannot become text now get a 400, not a server error with a stack trace.
 - Secret scanning, push protection, dependency alerts, private vulnerability reporting and a protected `main` on GitHub.
 
 - Pins: at most 50, kept out of the inbox limit and left by Clear all.
