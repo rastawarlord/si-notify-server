@@ -29,6 +29,15 @@
     #selbar { display: none; position: sticky; top: 0; z-index: 2; align-items: center; gap: 8px; padding: 8px 0; background: Canvas; }
     #selbar.on { display: flex; }
     #selbar span { flex: 1; font-weight: 600; }
+    #actbar { display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: Canvas; border-top: 1px solid rgba(127,127,127,.4); flex-wrap: wrap; justify-content: center; }
+    #actbar.on { display: flex; }
+    #actbar button { width: auto; flex: 1 1 28%; min-height: 44px; margin: 0; padding: 8px 6px; font-size: .9rem; }
+    #actbar button.danger { background: #b3402a; }
+    body.selecting { padding-bottom: 150px; }
+    #toast { display: none; position: fixed; left: 12px; right: 12px; bottom: 150px; z-index: 4; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: #333; color: #fff; }
+    #toast.on { display: flex; }
+    #toast span { flex: 1; }
+    #toast button { width: auto; margin: 0; padding: 8px 12px; min-height: 44px; font-size: .95rem; background: #d97757; }
     #selbar button { width: auto; min-height: 44px; margin: 0; padding: 8px 14px; font-size: .95rem; }
   </style>
 </head>
@@ -47,9 +56,20 @@
   <p class="hint" id="msgCount" data-i18n="nothingYet">Nothing yet.</p>
   <div id="selbar"><span id="selCount"></span><button id="selAll" data-i18n="selectAll">Select all</button><button id="selCancel" data-i18n="cancel" style="background:#555;">Cancel</button></div>
   <div id="messages"></div>
+  <div id="actbar">
+    <button data-act="ack" data-i18n="acknowledge">Acknowledge</button>
+    <button data-act="clear" data-i18n="clear">Clear</button>
+    <button data-act="pin" id="pinBtn" data-i18n="pin">Pin</button>
+    <button data-act="archive" data-i18n="archive">Archive</button>
+    <button data-act="share" data-i18n="share">Share</button>
+    <button data-act="copy" data-i18n="copy">Copy</button>
+    <button data-act="delete" class="danger" data-i18n="delete">Delete</button>
+  </div>
+  <div id="toast"><span id="toastText"></span><button id="toastUndo" data-i18n="undo">Undo</button></div>
   <button id="ackAll" style="display:none;background:#555;" data-i18n="ackAll">Acknowledge all</button>
 
   <script src="/words.js"></script>
+  <script src="/messageText.js"></script>
   <script>
     const statusEl = document.getElementById('status');
     const button = document.getElementById('enable');
@@ -110,9 +130,8 @@
     const countEl = document.getElementById('msgCount');
     const ackAllBtn = document.getElementById('ackAll');
 
-    function fmtTime(iso) {
-      return new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
-    }
+    // The time format lives in messageText.js, so the list and the shared text cannot drift apart.
+    function fmtTime(iso) { return formatTime(iso); }
 
     // Selection: a Set of message ids. Select mode is on while the Set is not empty.
     const selection = new Set();
@@ -120,6 +139,8 @@
     let suppressClick = false;
     const selbar = document.getElementById('selbar');
     const selCount = document.getElementById('selCount');
+    const actbar = document.getElementById('actbar');
+    const pinBtn = document.getElementById('pinBtn');
 
     function enterSelect(id) { selection.add(id); renderMessages(currentList); }
     function toggleSelect(id) {
@@ -165,6 +186,10 @@
       const ids = new Set(list.map((m) => m.id));
       for (const id of [...selection]) if (!ids.has(id)) selection.delete(id);
       selbar.classList.toggle('on', selection.size > 0);
+      actbar.classList.toggle('on', selection.size > 0);
+      document.body.classList.toggle('selecting', selection.size > 0);
+      const picked = list.filter((m) => selection.has(m.id));
+      pinBtn.textContent = picked.length && picked.every((m) => m.pinned) ? t('unpin') : t('pin');
       selCount.textContent = t('selectedCount', selection.size);
       msgEl.textContent = '';
       for (const m of list) {
@@ -233,6 +258,112 @@
       });
       loadMessages();
     }
+
+    // Action bar. Each action works on the selected messages, then leaves select mode and refreshes.
+    const toastEl = document.getElementById('toast');
+    const toastText = document.getElementById('toastText');
+    const toastUndo = document.getElementById('toastUndo');
+    let toastTimer = null;
+    let undoHandler = null;
+
+    function showToast(text, undo) {
+      clearTimeout(toastTimer);
+      toastText.textContent = text;
+      undoHandler = undo || null;
+      toastUndo.style.display = undo ? '' : 'none';
+      toastEl.classList.add('on');
+      toastTimer = setTimeout(hideToast, undo ? 5000 : 2500);
+    }
+    function hideToast() { clearTimeout(toastTimer); undoHandler = null; toastEl.classList.remove('on'); }
+    toastUndo.addEventListener('click', () => { const run = undoHandler; hideToast(); if (run) run(); });
+
+    async function post(path, extra) {
+      const pairCode = localStorage.getItem('pairCode');
+      if (!pairCode) throw new Error('no pair code');
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pairCode, ...extra }),
+      });
+      const body = await res.json();
+      if (!res.ok || !body.ok) throw new Error(body.error || 'failed');
+      return body;
+    }
+
+    async function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+      const area = document.createElement('textarea'); // plain-http fallback
+      area.value = text;
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      if (!ok) throw new Error('copy failed');
+    }
+
+    async function copySelected(chosen) {
+      await copyText(formatMessages(chosen));
+      showToast(t('copied', chosen.length));
+    }
+
+    // actOn('ack' | 'clear' | 'pin' | 'archive' | 'delete', ids): calls the route, then refreshes the list.
+    async function actOn(action, ids) {
+      if (!ids.length) return null;
+      let body = null;
+      if (action === 'ack') body = await post('/api/messages/ack', { ids });
+      else if (action === 'clear' || action === 'archive') body = await post('/api/messages/archive', { ids });
+      else if (action === 'delete') body = await post('/api/messages/clear', { ids });
+      loadMessages();
+      return body;
+    }
+
+    async function runAction(action) {
+      const chosen = currentList.filter((m) => selection.has(m.id));
+      if (!chosen.length) return;
+      const ids = chosen.map((m) => m.id);
+      try {
+        if (action === 'share') {
+          const text = formatMessages(chosen);
+          if (navigator.share) {
+            try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+          }
+          return await copySelected(chosen);
+        }
+        if (action === 'copy') return await copySelected(chosen);
+        if (action === 'clear') {
+          const acked = chosen.filter((m) => m.acked);
+          const skipped = chosen.length - acked.length;
+          if (acked.length) await actOn('clear', acked.map((m) => m.id));
+          selection.clear();
+          renderMessages(currentList);
+          if (skipped) showToast(t('notAcked', skipped));
+          return;
+        }
+        if (action === 'pin') {
+          const unpinned = chosen.filter((m) => !m.pinned);
+          // Mixed selection: pin the unpinned ones first. Otherwise flip to the opposite of the current state.
+          const target = unpinned.length ? unpinned : chosen;
+          const body = await post('/api/messages/pin', { ids: target.map((m) => m.id), pinned: unpinned.length > 0 });
+          selection.clear();
+          loadMessages();
+          if (body.refused) showToast(t('pinLimit', body.changed));
+          return;
+        }
+        const body = await actOn(action, ids);
+        selection.clear();
+        renderMessages(currentList);
+        if (action === 'delete' && body) {
+          showToast(t('movedToTrash', ids.length), async () => {
+            try { await post('/api/trash/restore', { ids }); } catch { showToast(t('actionFailed')); }
+            loadMessages();
+          });
+        }
+      } catch {
+        showToast(t('actionFailed'));
+      }
+    }
+
+    for (const b of actbar.querySelectorAll('button[data-act]')) b.addEventListener('click', () => runAction(b.dataset.act));
 
     ackAllBtn.addEventListener('click', () => ack([], true));
     loadMessages();
