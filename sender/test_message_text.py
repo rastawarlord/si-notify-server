@@ -15,7 +15,7 @@ def format_messages(messages):
     env = dict(os.environ, TZ="UTC", LANG="en_US.UTF-8", LC_ALL="en_US.UTF-8")
     script = "process.stdout.write(JSON.stringify(require(process.argv[1]).formatMessages(JSON.parse(process.argv[2]))))"
     done = subprocess.run(["node", "-e", script, MODULE, json.dumps(messages)],
-                          env=env, capture_output=True, text=True, timeout=20)
+                          env=env, capture_output=True, text=True, timeout=20, check=False)
     if done.returncode != 0:
         raise AssertionError(done.stderr)
     # Newer ICU puts a narrow no-break space before AM/PM; compare with a plain space.
