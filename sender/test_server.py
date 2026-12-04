@@ -271,7 +271,7 @@ class LockoutFileTest(ServerCase):
 class ScriptsTest(ServerCase):
     def script(self, name, *args):
         return subprocess.run(["bash", os.path.join(ROOT, "scripts", name)] + list(args), capture_output=True,
-                              text=True, timeout=30, env=dict(self.env, PORT=str(self.port)))
+                              text=True, timeout=30, env=dict(self.env, PORT=str(self.port)), check=False)
 
     def test_notify_and_status_helpers(self):
         result = self.script("status.sh", "Script", "working")
@@ -288,7 +288,7 @@ class ScriptsTest(ServerCase):
         home = os.path.join(self.dir, "fresh-home")
         env = dict(self.env, HOME=home, NODE_PATH=os.path.join(ROOT, "node_modules"))
         run = lambda code: subprocess.run(["node", os.path.join(ROOT, "scripts", "setup.js")], input=code,
-                                          capture_output=True, text=True, timeout=30, env=env)
+                                          capture_output=True, text=True, timeout=30, env=env, check=False)
         path = os.path.join(home, ".config", "secrets", "si-notify.json")
         self.assertEqual(run("abc\n").returncode, 1)
         self.assertFalse(os.path.exists(path))

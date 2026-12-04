@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const logTime = require('./logtime');
 
 const MINUTE = 60 * 1000;
 
@@ -39,7 +40,7 @@ module.exports = function createHost({ port, dataDir, env = process.env }) {
   let recent = [];  // When requests came through the tunnel.
   const helpers = [];
 
-  const log = (text) => console.log(`${new Date().toISOString()} ${text}`);
+  const log = (text) => console.log(`${logTime()} ${text}`);
   const later = (fn, ms) => setTimeout(fn, ms).unref();
 
   async function answers(url) {

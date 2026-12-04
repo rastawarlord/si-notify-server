@@ -35,6 +35,8 @@ class ServerCase(unittest.TestCase):
         shutil.copy(os.path.join(ROOT, "server.js"), cls.dir)
         shutil.copy(os.path.join(ROOT, "package.json"), cls.dir)
         shutil.copy(os.path.join(ROOT, "host.js"), cls.dir)
+        shutil.copy(os.path.join(ROOT, "logtime.js"), cls.dir)
+        shutil.copy(os.path.join(ROOT, "language.js"), cls.dir)
         shutil.copytree(os.path.join(ROOT, "public"), os.path.join(cls.dir, "public"))
         os.symlink(os.path.join(ROOT, "node_modules"), os.path.join(cls.dir, "node_modules"))
         cls.home = os.path.join(cls.dir, "home")
@@ -86,7 +88,7 @@ class ServerCase(unittest.TestCase):
 
     def sender(self, *args, stdin="", **env):
         return subprocess.run([sys.executable, SENDER] + list(args), input=stdin, capture_output=True,
-                              text=True, timeout=30, env=dict(self.env, **env), start_new_session=True)
+                              text=True, timeout=30, env=dict(self.env, **env), start_new_session=True, check=False)
 
     def request(self, path, data=None, headers=None, method=None, url=None):
         """Returns (status, headers, body text)."""

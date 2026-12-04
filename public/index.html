@@ -22,20 +22,21 @@
 </head>
 <body>
   <h1>SI Notify</h1>
-  <p>Get one notification on this iPhone when a task is finished.</p>
-  <p class="hint">On iPhone, first tap <b>Share</b> then <b>Add to Home Screen</b>. Open the app from the new icon, then continue here.</p>
+  <p data-i18n="intro">Get one notification on this iPhone when a task is finished.</p>
+  <p class="hint" data-i18n-html="addToHome">On iPhone, first tap <b>Share</b> then <b>Add to Home Screen</b>. Open the app from the new icon, then continue here.</p>
 
-  <label for="code" class="hint">Pairing code</label>
-  <input id="code" type="password" autocomplete="off" autocapitalize="off" placeholder="Enter the code you chose">
-  <button id="enable">Enable notifications</button>
+  <label for="code" class="hint" data-i18n="pairingCode">Pairing code</label>
+  <input id="code" type="password" autocomplete="off" autocapitalize="off" placeholder="Enter the code you chose" data-i18n-placeholder="codeHint">
+  <button id="enable" data-i18n="enable">Enable notifications</button>
 
-  <div id="status">Not subscribed yet.</div>
+  <div id="status" data-i18n="notSubscribed">Not subscribed yet.</div>
 
-  <h2 style="font-size:1.15rem;margin:24px 0 8px;">Task messages</h2>
-  <p class="hint" id="msgCount">Nothing yet.</p>
+  <h2 style="font-size:1.15rem;margin:24px 0 8px;" data-i18n="taskMessages">Task messages</h2>
+  <p class="hint" id="msgCount" data-i18n="nothingYet">Nothing yet.</p>
   <div id="messages"></div>
-  <button id="ackAll" style="display:none;background:#555;">Acknowledge all</button>
+  <button id="ackAll" style="display:none;background:#555;" data-i18n="ackAll">Acknowledge all</button>
 
+  <script src="/words.js"></script>
   <script>
     const statusEl = document.getElementById('status');
     const button = document.getElementById('enable');
@@ -49,16 +50,16 @@
 
     async function enable() {
       const code = document.getElementById('code').value.trim();
-      if (!code) return say('Enter the pairing code first.');
+      if (!code) return say(t('codeFirst'));
       if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-        return say('This browser cannot receive push. On iPhone, open the app from the Home Screen icon (iOS 16.4 or later).');
+        return say(t('noPush'));
       }
       button.disabled = true;
       try {
-        say('Asking for permission…');
+        say(t('asking'));
         const permission = await Notification.requestPermission();
         if (permission !== 'granted') {
-          return say('Notifications are not allowed. Turn them on in Settings, then try again.');
+          return say(t('notAllowed'));
         }
         const reg = await navigator.serviceWorker.register('/sw.js');
         await navigator.serviceWorker.ready;
@@ -77,13 +78,13 @@
         const body = await res.json();
         if (!res.ok || !body.ok) {
           await sub.unsubscribe();
-          return say(`Not paired: ${body.error || 'unknown error'}`);
+          return say(t('notPaired', pairingProblem(res.status, body.error)));
         }
         localStorage.setItem('pairCode', code);
-        say('Paired. You will get a notification here when a task is finished.');
+        say(t('paired'));
         loadMessages();
       } catch (err) {
-        say(`Failed: ${err.message || err}`);
+        say(t('failed', err.message || err));
       } finally {
         button.disabled = false;
       }
@@ -114,11 +115,11 @@
         body.textContent = m.body;
         const meta = document.createElement('div');
         meta.className = 'hint';
-        meta.textContent = fmtTime(m.createdAt) + (m.acked ? ' · acknowledged' : '');
+        meta.textContent = fmtTime(m.createdAt) + (m.acked ? ' · ' + t('acknowledged') : '');
         card.append(title, body, meta);
         if (!m.acked) {
           const b = document.createElement('button');
-          b.textContent = 'Acknowledge';
+          b.textContent = t('ack');
           b.style.marginTop = '8px';
           b.addEventListener('click', () => ack([m.id]));
           card.append(b);
@@ -138,13 +139,11 @@
           return;
         }
         renderMessages(body.messages);
-        countEl.textContent = body.unacked
-          ? `${body.unacked} waiting for you to acknowledge.`
-          : 'All acknowledged.';
+        countEl.textContent = body.unacked ? t('waiting', body.unacked) : t('allAcked');
         ackAllBtn.style.display = body.unacked ? '' : 'none';
         if ('clearAppBadge' in navigator && !body.unacked) navigator.clearAppBadge().catch(() => {});
       } catch {
-        countEl.textContent = 'Could not reach the server. Check the Mac is awake.';
+        countEl.textContent = t('unreachable');
       }
     }
 

@@ -140,7 +140,7 @@ class TunnelTest(HostCase):
         self.serve(KEEP_AWAKE="1")
         self.assertTrue(self.status()["keepsAwake"])
         pattern = "caffeinate -i -s -w {}".format(self.server.pid)
-        find = lambda: subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode == 0
+        find = lambda: subprocess.run(["pgrep", "-f", pattern], capture_output=True, check=False).returncode == 0
         self.assertTrue(find())
         self.stop_server()
         time.sleep(1)
@@ -209,7 +209,7 @@ class FinderTest(HostCase):
 class ServiceTest(unittest.TestCase):
     def printed(self, *args):
         return subprocess.run(["node", os.path.join(ROOT, "scripts", "service.js"), "print"] + list(args),
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=30, check=False)
 
     def test_each_system_gets_a_start_up_entry(self):
         for platform, marks in (("darwin", ("<key>RunAtLoad</key><true/>", "<key>KeepAlive</key><true/>")),
@@ -231,7 +231,7 @@ class ServiceTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "macOS only")
     def test_the_mac_entry_is_well_formed(self):
         out = self.printed("--lan").stdout
-        self.assertEqual(subprocess.run(["plutil", "-lint", "-"], input=out, text=True, capture_output=True).returncode, 0)
+        self.assertEqual(subprocess.run(["plutil", "-lint", "-"], input=out, text=True, capture_output=True, check=False).returncode, 0)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,142 @@
+# The server's pipeline. Each stage runs only if the one before it passed:
+#
+#   lint  ->  tests (Linux, macOS, Windows)  ->  package  ->  release (version tags only)
+#
+# Cost: GitHub's standard runners are free for public repositories.
+# To publish a release: git tag v0.2.0 && git push origin v0.2.0
+# Security scanning is in codeql.yml.
+name: Pipeline
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  lint:
+    name: Lint and checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Workflows and the shell inside them (actionlint, ShellCheck)
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Shell scripts (ShellCheck)
+        run: shellcheck scripts/*.sh
+      - name: Python (Ruff)
+        run: pipx run ruff==0.17.6 check --output-format=github .
+      - name: JavaScript parses
+        run: |
+          for file in ./*.js scripts/*.js public/*.js; do
+            node --check "$file"
+          done
+      - name: No secrets committed
+        run: |
+          if git grep -nE 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|BEGIN [A-Z ]*PRIVATE KEY-----' -- . ':!.github'; then
+            echo "::error::Something that looks like a secret is committed."
+            exit 1
+          fi
+      - name: Known weaknesses in dependencies
+        run: |
+          npm ci
+          npm audit --omit=dev --audit-level=high
+
+  dependency-review:
+    name: New dependencies
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+
+  test:
+    name: Tests (${{ matrix.os }}, Node ${{ matrix.node }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    # Windows has not been tried by hand yet, so its result is shown but does not block.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 20 }
+          - { os: ubuntu-latest, node: 22 }
+          - { os: macos-latest, node: 22 }
+          - { os: windows-latest, node: 22 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: python -m unittest discover -s sender
+
+  package:
+    name: Package
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # git archive takes only committed files, so local data and secrets can never be included.
+      - name: Package with a checksum
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz --prefix=si-notify-server/ -o dist/si-notify-server.tar.gz HEAD
+          (cd dist && sha256sum si-notify-server.tar.gz > si-notify-server.tar.gz.sha256)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: The package installs and its tests pass
+        run: |
+          mkdir -p unpacked
+          tar -xzf dist/si-notify-server.tar.gz -C unpacked
+          cd unpacked/si-notify-server
+          npm ci
+          npm test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-package
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: server-package
+          path: dist
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -c si-notify-server.tar.gz.sha256)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "SI Notify server $GITHUB_REF_NAME" --generate-notes \
+            --notes "Unpack, then: npm ci && npm run setup && npm run service:install / 解压后依次运行以上命令。"

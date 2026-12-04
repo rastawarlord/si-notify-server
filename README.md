@@ -1,6 +1,12 @@
 # si-notify-server
 
-Sends one push notification to your iPhone when a task is finished. Any AI assistant, agent or script can send it. It runs on the Mac now. Later it can become an iOS app on the App Store.
+[![Pipeline](https://github.com/rastawarlord/si-notify-server/actions/workflows/ci.yml/badge.svg)](https://github.com/rastawarlord/si-notify-server/actions/workflows/ci.yml) [![Security scan](https://github.com/rastawarlord/si-notify-server/actions/workflows/codeql.yml/badge.svg)](https://github.com/rastawarlord/si-notify-server/actions/workflows/codeql.yml)
+
+[简体中文](README.zh-CN.md)
+
+The server for **SI Notify** (Super Intelligence Notifications). Your AI assistants, agents and scripts tell it when a task has finished or failed; it keeps the message, sends a push notification to your iPhone, and serves the [SI Notify app](https://github.com/rastawarlord/si-notify), which shows and manages the messages. It runs on your own computer, costs nothing, and speaks English and Simplified Chinese.
+
+How to use the app is in the app's README. This one covers the server.
 
 ## How it works
 
@@ -15,6 +21,7 @@ iPhone only allows push for pages served over HTTPS, and only after the page is 
 
 ```
 cd ~/Documents/si-notify-server
+npm install                    # once
 npm run setup                  # type a pairing code when asked; values are not printed
 sudo port install cloudflared  # run this yourself in a plain terminal
 ```
@@ -43,7 +50,7 @@ npm run service:status
 npm run service:uninstall
 ```
 
-The server then starts when you sign in, starts again if it stops, runs its own Cloudflare quick tunnel and keeps the computer awake. Don't also run `npm start` or `cloudflared` by hand. Other options after `--`: `--no-tunnel`, `--public-url https://your.address` (an address you run yourself) and `--no-keep-awake`. Run `service:install` again to change options.
+The server then starts when you sign in, starts again if it stops, runs its own Cloudflare quick tunnel and keeps the computer awake. Don't also run `npm start` or `cloudflared` by hand. Other options after `--`: `--no-tunnel`, `--public-url https://your.address` (an address you run yourself) and `--no-keep-awake`. `--lang zh` or `--lang en` chooses the language of the server's own words, and `--utc-logs` writes the log in UTC. Run `service:install` again to change options.
 
 | System | What is installed | Keeps awake | Log | Tried |
 |---|---|---|---|---|
@@ -83,8 +90,22 @@ The finder only helps an app that learned the key while it could still reach the
 | `CHECK_SECONDS` | Time between tunnel checks | 60 |
 | `CLOUDFLARED` | Path to `cloudflared` | found on `PATH` |
 | `FINDER_MAILBOX` | Message service for the finder | `https://ntfy.sh` |
+| `PORT` | Port to listen on | 8787 |
+| `SI_LANG=zh` or `en` | Language of the server's own words | the computer's locale |
+| `LOG_UTC=1` | Write log times in UTC | off: the computer's time zone |
 
 `service:install` sets the ones it needs.
+
+## The log
+
+One line for each request (time, address, method, path, result) and for tunnel news. Never codes, tokens or message text. Times are in this computer's time zone, with the offset from UTC, for example `2026-12-04 02:31:05.123 -06:00`. For UTC use `npm run service:install -- --utc-logs` (or `LOG_UTC=1`). Times kept in the data files and sent to apps are UTC, and each app shows them in its own time zone.
+
+## English and Chinese
+
+- The web page follows the browser's language (`public/words.js`).
+- A message sent without a title gets "Task finished" or "任务完成" (`SI_LANG`).
+- `si_notify.py` writes its own sentences ("Task finished", "In folder") in English or Chinese: `SI_NOTIFY_LANG=zh`, or `"language": "zh"` in `~/.config/secrets/si-notify-sender.json`, or the computer's locale.
+- Everything senders write is stored and shown unchanged.
 
 ## Home network access
 
@@ -171,10 +192,46 @@ Trashed messages are kept 30 days, then deleted for good. The trash holds at mos
 
 "Forever" means gone from the server's files. A backup of the computer, such as Time Machine, may still hold an older copy.
 
+## Pins and archive
+
+- **Pin** (`POST /api/messages/pin` with `ids` and `pinned`): at most 50. Pins don't count toward the 200-message inbox, are never pushed out, and are left by a clear without `ids`. Unpinning into a full inbox moves the oldest overflow to the trash.
+- **Archive** (`POST /api/messages/archive` with `ids`): kept in `data/archive.json` until deleted, at most 5000. A full archive refuses more. `GET /api/archive` lists it, `POST /api/archive/restore` moves messages back, `POST /api/archive/delete` moves them to the trash.
+
+## Muted senders and quiet hours
+
+- `POST /api/mute` with `sender` and `muted`: that sender's messages arrive without a push, errors too. At most 100.
+- `POST /api/quiet` with `on`, `start`, `end` (`HH:MM`) and `timeZone` (for example `America/Chicago`): in that window only `error` messages push. The window may run over midnight.
+- A silenced message is stored and counted as unread, marked `silent: "muted"` or `"quiet"`, and the notify reply says so.
+
+## All requests
+
+| Request | Who | What |
+|---|---|---|
+| `POST /api/notify`, `POST /api/status` | notify token | A message, or a bubble's status |
+| `GET /api/messages` | pairing code | Messages, connections, server health, counts, muting |
+| `POST /api/messages/ack`, `/clear`, `/pin`, `/archive` | pairing code | Mark read, move to trash, pin, archive |
+| `GET /api/trash`, `POST /api/trash/restore`, `/delete` | pairing code | The trash |
+| `GET /api/archive`, `POST /api/archive/restore`, `/delete` | pairing code | The archive |
+| `POST /api/mute`, `/api/quiet` | pairing code | Silence |
+| `POST /api/finder`, `/api/tunnel/restart` | pairing code | Address finder, new tunnel address |
+| `GET /api/hello`, `/api/health`, `/api/vapid-public-key` | anyone | Proof of identity, alive, push key |
+| `POST /api/subscribe` | pairing code | The web page's push subscription |
+
+`GET` requests send the pairing code in `x-pair-code`; `POST` requests put `pairCode` in the JSON body. Replies over 1 KB are gzip-compressed for callers that accept it. Request bodies are limited to 64 KB.
+
+## Limits
+
+| What | Limit |
+|---|---|
+| Inbox | 200 unpinned messages, plus up to 50 pinned |
+| Archive / trash | 5000 each; trash for 30 days |
+| Title / body / sender name | 120 / 1000 / 40 characters; a push carries the first 300 of the body |
+| Connections / muted senders | 50 / 100 |
+
 ## Rules
 
 - Send only when a task has concluded. Not at start, not during the work, and not while waiting for an answer.
-- Keep the body to one line. The server truncates it at 300 characters.
+- Keep the body to one line. A push notification carries its first 300 characters.
 - Never print the notify token or the pairing code.
 
 ## Later
@@ -183,3 +240,23 @@ Trashed messages are kept 30 days, then deleted for good. The trash holds at mos
 - Wrap the page as an iOS app (for example, Capacitor) for the App Store. That needs an Apple developer account and an Apple push certificate.
 
 See `CHANGELOG.md` for the history of changes.
+
+## The pipeline
+
+```
+ lint and checks ──▶ tests (Linux, macOS, Windows) ──▶ package ──▶ release (version tags only)
+```
+
+| Stage | What it does |
+|---|---|
+| Lint and checks | actionlint, ShellCheck, Ruff, JavaScript syntax, secret check, `npm audit` for known weaknesses; pull requests also get a review of new dependencies |
+| Tests | Node 20 and 22 on Linux, Node 22 on macOS and Windows. Windows has not been tried by hand, so its result is shown but does not block |
+| Package | An archive of the committed files with a SHA-256 checksum, unpacked, installed and tested again |
+| Release | For a tag such as `v0.2.0`: a GitHub Release with the archive and checksum |
+
+**Security scan** (`.github/workflows/codeql.yml`) runs CodeQL on JavaScript, Python and the workflows, Gitleaks over
+the whole history, and `npm audit`, on each push, pull request and Monday. **Dependabot** proposes newer actions and Node packages weekly.
+
+## License and feedback
+
+[MIT](LICENSE). Feedback from everyone is welcome, in English or Chinese: use the [app repository's issues](https://github.com/rastawarlord/si-notify/issues/new/choose).

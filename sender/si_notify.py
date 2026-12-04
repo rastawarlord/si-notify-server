@@ -57,6 +57,27 @@ def load_config():
     return url.rstrip("/"), token, computer
 
 
+# The sentences this script writes into messages, in English and Simplified Chinese. Anything you pass in
+# yourself (titles, text, names) is sent exactly as written.
+CHINESE = {
+    "Task finished": "任务完成",
+    "Task failed": "任务失败",
+    "In {}": "目录：{}",
+    "{} exited with {}": "{} 退出，代码 {}",
+}
+
+
+def uses_chinese():
+    """SI_NOTIFY_LANG, then "language" in the sender file, then this computer's locale."""
+    names = (os.environ.get("SI_NOTIFY_LANG"), read_json_file(SENDER_CONFIG).get("language"),
+             os.environ.get("LC_ALL"), os.environ.get("LC_MESSAGES"), os.environ.get("LANG"))
+    return str(next((name for name in names if name), "")).lower().startswith("zh")
+
+
+def say(english, *values):
+    return (CHINESE[english] if uses_chinese() else english).format(*values)
+
+
 def sender_name(tool):
     # The server keeps 40 characters.
     return "{} - {}".format(load_config()[2], tool)[:40]
@@ -74,7 +95,7 @@ def post(path, payload):
         raise RuntimeError("Not set up. Run: si_notify.py setup")
     if not url.lower().startswith(("http://", "https://")):
         raise RuntimeError("The server address must start with http:// or https://")
-    request = urllib.request.Request(
+    request = urllib.request.Request(  # noqa: S310 - the scheme was checked just above
         url + path,
         data=json.dumps(payload).encode("utf-8"),
         headers={
@@ -93,9 +114,9 @@ def post(path, payload):
             reason = json.load(err).get("error", "")
         except (ValueError, AttributeError):
             reason = ""
-        raise RuntimeError("Server answered {} {}".format(err.code, reason).strip())
+        raise RuntimeError("Server answered {} {}".format(err.code, reason).strip()) from err
     except (urllib.error.URLError, OSError, ValueError) as err:
-        raise RuntimeError("Cannot reach the server: {}".format(getattr(err, "reason", err)))
+        raise RuntimeError("Cannot reach the server: {}".format(getattr(err, "reason", err))) from err
 
 
 def notify(tool, title, body="", status="ok"):
@@ -132,7 +153,7 @@ def remember(stamp, status):
 
 def folder(path):
     name = os.path.basename(str(path or "").replace("\\", "/").rstrip("/"))
-    return "In " + name if name else ""
+    return say("In {}", name) if name else ""
 
 
 # Lifecycle events of tools that run a command and pass the event as JSON on stdin.
@@ -147,10 +168,10 @@ def handle_event(tool, event):
     if name in WORKING_EVENTS:
         heartbeat(tool, "working")
     elif name in DONE_EVENTS:
-        notify(tool, "Task finished", where, "ok")
+        notify(tool, say("Task finished"), where, "ok")
     elif name == "StopFailure":
         error = event.get("error")
-        notify(tool, "Task failed", " · ".join(x for x in (str(error or "")[:80], where) if x), "error")
+        notify(tool, say("Task failed"), " · ".join(x for x in (str(error or "")[:80], where) if x), "error")
     elif name == "Notification" and event.get("notification_type") in ("permission_prompt", "ToolPermission"):
         # Waiting turns the bubble yellow. Alerts are for finished or failed work.
         set_status(tool, "waiting")
@@ -172,7 +193,7 @@ def codex_notify(argument, tool):
     try:
         event = json.loads(argument)
         if event.get("type") == "agent-turn-complete":
-            notify(tool or "Codex", "Task finished", folder(event.get("cwd")), "ok")
+            notify(tool or "Codex", say("Task finished"), folder(event.get("cwd")), "ok")
     except Exception as err:
         print("si-notify: {}".format(err), file=sys.stderr)
     return 0
@@ -200,9 +221,9 @@ def run(command, tool):
     except KeyboardInterrupt:
         code = 130
     if code == 0:
-        report(lambda: notify(tool, "Task finished", label, "ok"))
+        report(lambda: notify(tool, say("Task finished"), label, "ok"))
     else:
-        report(lambda: notify(tool, "Task failed", "{} exited with {}".format(label, code), "error"))
+        report(lambda: notify(tool, say("Task failed"), say("{} exited with {}", label, code), "error"))
     return code
 
 
@@ -211,7 +232,8 @@ MCP_TOOLS = [
     {
         "name": "send_notification",
         "description": "Send a notification to the user's phone through SI Notify. Call it once, when a job "
-                       "is finished or has failed. Do not include passwords, tokens or other secrets.",
+                       "is finished or has failed. Write the title and body in the user's language "
+                       "(for example English or Simplified Chinese). Do not include passwords, tokens or other secrets.",
         "inputSchema": {
             "type": "object",
             "properties": {

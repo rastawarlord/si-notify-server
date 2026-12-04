@@ -5,7 +5,9 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
 self.addEventListener('push', (event) => {
-  let data = { title: 'Task finished', body: '' };
+  // The device's language, for the one sentence used if a push arrives without a title.
+  const chinese = /^zh/i.test((self.navigator && self.navigator.language) || '');
+  let data = { title: chinese ? '任务完成' : 'Task finished', body: '' };
   try {
     data = Object.assign(data, event.data ? event.data.json() : {});
   } catch {

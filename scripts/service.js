@@ -1,6 +1,6 @@
 // Starts the server by itself after a restart or login, and starts it again if it stops.
 //
-//   npm run service:install [-- --lan] [-- --no-tunnel] [-- --public-url https://your.address]
+//   npm run service:install [-- --lan] [-- --no-tunnel] [-- --public-url https://your.address] [-- --utc-logs] [-- --lang en|zh]
 //   npm run service:status
 //   npm run service:uninstall
 //
@@ -34,6 +34,12 @@ function find(program) {
 function settings() {
   const env = { KEEP_AWAKE: option('--no-keep-awake') ? '0' : '1' };
   if (option('--lan')) env.LAN = '1';
+  const lang = valueOf('--lang');
+  if (lang) {
+    if (!['en', 'zh'].includes(lang)) fail('--lang must be en or zh');
+    env.SI_LANG = lang;
+  }
+  if (option('--utc-logs')) env.LOG_UTC = '1';  // Otherwise the log uses the computer's time zone.
   const publicUrl = valueOf('--public-url');
   if (publicUrl) {
     if (!/^https?:\/\/[^\s"'<>&]+$/.test(publicUrl)) fail('--public-url must be an http or https address');
@@ -152,5 +158,5 @@ if (action === 'print') {
 } else if (action === 'status') {
   console.log(service.status());
 } else {
-  fail('usage: node scripts/service.js install|uninstall|status|print [--lan] [--no-tunnel] [--public-url URL] [--no-keep-awake]');
+  fail('usage: node scripts/service.js install|uninstall|status|print [--lan] [--no-tunnel] [--public-url URL] [--no-keep-awake] [--utc-logs] [--lang en|zh]');
 }

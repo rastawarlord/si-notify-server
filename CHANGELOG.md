@@ -1,5 +1,16 @@
 # Changelog (server)
 
+## 2026-12-04
+
+- Pins: at most 50, kept out of the inbox limit and left by Clear all.
+- Archive, kept until deleted (at most 5000): `/api/messages/archive` and `/api/archive...`.
+- Muted senders and quiet hours (`/api/mute`, `/api/quiet`). Silenced messages still arrive; errors still push during quiet hours.
+- Replies over 1 KB are gzip-compressed.
+- Log times use the computer's time zone, with the offset. UTC only with `--utc-logs` / `LOG_UTC=1`.
+- Simplified Chinese: the web page, the default message title, and the sender script's sentences.
+- A full GitHub pipeline: lint, tests on Linux, macOS and Windows, packaging with checksums, releases from version tags, CodeQL security scan, Dependabot.
+- Small tidy-ups asked for by the linter (error causes kept, explicit `check=False` in tests).
+
 ## 2026-12-03
 
 - `npm run service:install`: starts the server by itself on macOS (LaunchAgent), Linux (systemd user service) and Windows (task). Linux and Windows are not yet tried on those systems.

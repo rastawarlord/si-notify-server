@@ -1,0 +1,20 @@
+# Python lint rules for the pipeline (and for `ruff check` on your own computer).
+target-version = "py38"   # The oldest Python the README promises.
+line-length = 125
+extend-exclude = ["build", "node_modules"]
+
+[lint]
+# Errors, likely bugs, import order and security.
+select = ["E", "F", "W", "I", "B", "S", "PLW", "UP"]
+ignore = [
+    "UP032",          # .format() is the style used here.
+    "S603", "S607",   # The scripts run fixed local tools (git, node, xcrun) with their own arguments.
+    "E501",           # Translation tables and the project generator have long literal lines.
+]
+
+[lint.per-file-ignores]
+# Tests talk to throwaway local servers with made-up codes and file names.
+"**/test_*.py" = ["S105", "S108", "S310", "E731", "PLW2901"]
+# Test helpers: they open their own local servers and make a stand-in program executable.
+"sender/harness.py" = ["S310"]
+"sender/fake_tunnel.py" = ["S103"]

@@ -1,0 +1,6 @@
+# Bug reports and feature requests for the whole project are collected in one place.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a bug or request a feature
+    url: https://github.com/rastawarlord/si-notify/issues/new/choose
+    about: SI Notify keeps all requests in the app's repository.

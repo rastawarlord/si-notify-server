@@ -2,6 +2,7 @@
   "name": "si-notify-server",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Receives a push on the user's iPhone when a task or AI agent run is finished. Runs on the Mac; served over HTTPS through a tunnel.",
   "main": "server.js",
   "scripts": {

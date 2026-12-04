@@ -9,8 +9,11 @@ const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const webpush = require('web-push');
 const createHost = require('./host');
+const logTime = require('./logtime');
+const { defaultTitle } = require('./language');
 
 const SECRETS = path.join(os.homedir(), '.config', 'secrets', 'si-notify.json');
 const SUBS_FILE = path.join(__dirname, 'data', 'subscriptions.json');
@@ -19,6 +22,9 @@ const LAN = process.env.LAN === '1';
 const HOST = LAN ? '0.0.0.0' : '127.0.0.1';
 const PORT = Number(process.env.PORT || 8787);
 const MAX_BODY = 64 * 1024;
+// Replies longer than this are compressed for callers that say they can unpack gzip. Shorter ones
+// would gain little or nothing.
+const GZIP_FROM = 1024;
 
 const cfg = loadConfig();
 const host = createHost({ port: PORT, dataDir: path.join(__dirname, 'data') });
@@ -65,9 +71,112 @@ function loadMsgs() {
   }
 }
 
+// Writes a data file that only this user can read.
+function writeData(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value, null, 2), { mode: 0o600 });
+}
+
+function readData(file, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+// The messages that no longer fit: the oldest unpinned ones beyond MAX_MSGS. Pinned messages are not
+// counted, so a pin is never pushed out by newer messages. The list is oldest first.
+function overflow(msgs) {
+  const unpinned = msgs.filter((m) => !m.pinned);
+  return unpinned.slice(0, Math.max(0, unpinned.length - MAX_MSGS));
+}
+
+// How many more unpinned messages the inbox can take.
+function inboxRoom(msgs) {
+  return Math.max(0, MAX_MSGS - msgs.filter((m) => !m.pinned).length);
+}
+
 function saveMsgs(msgs) {
-  fs.mkdirSync(path.dirname(MSGS_FILE), { recursive: true });
-  fs.writeFileSync(MSGS_FILE, JSON.stringify(msgs.slice(-MAX_MSGS), null, 2), { mode: 0o600 });
+  const drop = new Set(overflow(msgs));
+  writeData(MSGS_FILE, msgs.filter((m) => !drop.has(m)));
+}
+
+// Pins keep a message at the top of the app and safe from Clear all and from the inbox limit.
+// The limit on pins keeps the inbox file from growing without end.
+const MAX_PINS = 50;
+
+// Archived messages are put away but kept until the user deletes them. A full archive refuses more
+// instead of dropping old ones.
+const ARCHIVE_FILE = path.join(__dirname, 'data', 'archive.json');
+const MAX_ARCHIVE = 5000;
+const loadArchive = () => readData(ARCHIVE_FILE, []);
+const saveArchive = (list) => writeData(ARCHIVE_FILE, list);
+
+// A message as it goes into the archive or the trash: no longer pinned, and without the dates of
+// wherever it was before.
+function unfiled({ pinned, deletedAt, archivedAt, ...message }) {
+  return message;
+}
+
+function addToTrash(messages) {
+  if (!messages.length) return;
+  const deletedAt = new Date().toISOString();
+  saveTrash([...loadTrash(), ...messages.map((m) => ({ ...unfiled(m), deletedAt }))]);
+}
+
+// Puts messages back in the inbox in time order, newest ones first in line when not all of them fit.
+// Returns what happened; the caller removes the returned messages from where they came from.
+function putBack(chosen) {
+  const msgs = loadMsgs();
+  const newestFirst = chosen.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const back = newestFirst.slice(0, inboxRoom(msgs));
+  const ids = new Set(back.map((m) => m.id));
+  const inbox = [...msgs.filter((m) => !ids.has(m.id)), ...back.map(unfiled)];
+  saveMsgs(inbox.sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+  return { ids, restored: back.length, kept: chosen.length - back.length };
+}
+
+// Muted senders and quiet hours. Both only decide whether a notification is sent: the message itself
+// always arrives in the list.
+const MUTING_FILE = path.join(__dirname, 'data', 'muting.json');
+const MAX_MUTED = 100;
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function loadMuting() {
+  const saved = readData(MUTING_FILE, {});
+  return {
+    senders: saved.senders || [],
+    quiet: saved.quiet || { on: false, start: '22:00', end: '07:00', timeZone: 'UTC' },
+  };
+}
+
+// Minutes since midnight in the given time zone, for example the phone's.
+function minutesNow(timeZone, now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(now);
+  const value = (type) => Number(parts.find((p) => p.type === type).value);
+  return value('hour') * 60 + value('minute');
+}
+
+const minutesOf = (clock) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+
+// True between start and end. When start is later than end, the quiet hours run over midnight.
+function inQuietHours(quiet) {
+  if (!quiet.on) return false;
+  const now = minutesNow(quiet.timeZone);
+  const start = minutesOf(quiet.start);
+  const end = minutesOf(quiet.end);
+  return start < end ? now >= start && now < end : now >= start || now < end;
+}
+
+// Why a new message should arrive without a notification: 'muted', 'quiet', or null to notify.
+// A muted sender is always silent. During quiet hours an error still gets through.
+function silenceReason(source, status) {
+  const { senders, quiet } = loadMuting();
+  if (source && senders.includes(source)) return 'muted';
+  if (status !== 'error' && inQuietHours(quiet)) return 'quiet';
+  return null;
 }
 
 // Deleted messages wait in the trash for TRASH_DAYS, then are gone for good.
@@ -223,11 +332,20 @@ function hasNotifyToken(req) {
 }
 
 function sendJson(res, status, obj) {
-  res.writeHead(status, {
+  const headers = {
     'content-type': 'application/json',
     'cache-control': 'no-store',
-  });
-  res.end(JSON.stringify(obj));
+  };
+  let body = JSON.stringify(obj);
+  // A full inbox is mostly repeated field names and compresses to a small fraction of its size, which
+  // matters because the app asks for it every 20 seconds while open.
+  if (res.acceptsGzip && Buffer.byteLength(body) > GZIP_FROM) {
+    body = zlib.gzipSync(body);
+    headers['content-encoding'] = 'gzip';
+    headers.vary = 'accept-encoding';
+  }
+  res.writeHead(status, headers);
+  res.end(body);
 }
 
 function serveFile(res, file, type) {
@@ -317,7 +435,7 @@ function checkPairCode(req, res, code) {
   locks[key] = { fails, last: Date.now() };
   saveLocks(locks);
   if (fails < MAX_TRIES) return refuse(403, `wrong pairing code; ${MAX_TRIES - fails} tries left`);
-  console.log(`${new Date().toISOString()} ${key} blocked after ${MAX_TRIES} wrong pairing codes`);
+  console.log(`${logTime()} ${key} blocked after ${MAX_TRIES} wrong pairing codes`);
   return wait(locks[key].last);
 }
 
@@ -325,7 +443,7 @@ async function handleMessagesList(req, res) {
   if (!checkPairCode(req, res, req.headers['x-pair-code'])) return;
   const msgs = loadMsgs().slice().reverse();
   sendJson(res, 200, { ok: true, unacked: unackedCount(msgs), messages: msgs, connections: loadConns(), server: host.status(),
-    trash: loadTrash().length });
+    trash: loadTrash().length, archive: loadArchive().length, muting: loadMuting() });
 }
 
 async function handleMessagesAck(req, res) {
@@ -346,18 +464,23 @@ async function handleNotify(req, res) {
   const { source, status } = readSender(body);
   const secure = isSecureRequest(req);
   if (source) touchConn(source, status, secure);
+  const silent = silenceReason(source, status);
   const msgs = loadMsgs();
   const message = {
     id: crypto.randomUUID(),
-    title: String(body.title || '').trim().slice(0, 120) || 'Task finished',
+    title: String(body.title || '').trim().slice(0, 120) || defaultTitle(),
     body: String(body.body || body.message || body.text || '').trim().slice(0, 1000),
     createdAt: new Date().toISOString(),
     acked: false,
     secure,
     ...(source ? { source } : {}),
+    ...(silent ? { silent } : {}),
   };
   msgs.push(message);
   saveMsgs(msgs);
+
+  // Muted or in quiet hours: the message is in the list, and nothing is pushed.
+  if (silent) return sendJson(res, 200, { ok: true, sent: 0, removed: 0, subscriptions: loadSubs().length, silent });
 
   const payload = JSON.stringify({
     id: message.id,
@@ -382,7 +505,7 @@ async function handleNotify(req, res) {
         removed += 1;
       } else {
         keep.push(sub);
-        console.error('push failed:', err.statusCode || err.message);
+        console.error(`${logTime()} push failed:`, err.statusCode || err.message);
       }
     }
   }
@@ -404,15 +527,127 @@ async function handleMessagesClear(req, res) {
   const body = await readJson(req);
   if (!checkPairCode(req, res, body.pairCode)) return;
   // With ids, only those go: a message that arrived after the user was asked stays.
+  // Without ids this is "everything", which leaves pinned messages where they are.
   const ids = Array.isArray(body.ids) ? new Set(body.ids) : null;
   const msgs = loadMsgs();
-  const gone = msgs.filter((m) => !ids || ids.has(m.id));
-  const left = msgs.filter((m) => ids && !ids.has(m.id));
-  const deletedAt = new Date().toISOString();
+  const chosen = (m) => (ids ? ids.has(m.id) : !m.pinned);
+  const gone = msgs.filter(chosen);
+  const left = msgs.filter((m) => !chosen(m));
   // The trash is written first: if anything fails, a message is doubled rather than lost.
-  saveTrash([...loadTrash(), ...gone.map((m) => ({ ...m, deletedAt }))]);
+  addToTrash(gone);
   saveMsgs(left);
   sendJson(res, 200, { ok: true, unacked: unackedCount(left), trashed: gone.length });
+}
+
+// Pins or unpins the named messages.
+async function handlePin(req, res) {
+  const body = await readJson(req);
+  if (!checkPairCode(req, res, body.pairCode)) return;
+  if (!Array.isArray(body.ids) || typeof body.pinned !== 'boolean') {
+    return sendJson(res, 400, { ok: false, error: 'ids and pinned are required' });
+  }
+  const ids = new Set(body.ids);
+  const msgs = loadMsgs();
+  let pins = msgs.filter((m) => m.pinned).length;
+  let changed = 0;
+  let refused = 0;
+  // Newest first, so that when the limit is reached the newest chosen messages got the pins.
+  for (const m of msgs.slice().reverse()) {
+    if (!ids.has(m.id) || Boolean(m.pinned) === body.pinned) continue;
+    if (body.pinned && pins >= MAX_PINS) {
+      refused += 1;
+      continue;
+    }
+    if (body.pinned) m.pinned = true;
+    else delete m.pinned;
+    pins += body.pinned ? 1 : -1;
+    changed += 1;
+  }
+  // Unpinning can leave more unpinned messages than the inbox holds. Those go to the trash, where
+  // they can still be brought back, rather than vanishing.
+  const extra = new Set(overflow(msgs));
+  addToTrash([...extra]);
+  saveMsgs(msgs.filter((m) => !extra.has(m)));
+  sendJson(res, 200, { ok: true, changed, refused, trashed: extra.size });
+}
+
+async function handleArchive(req, res) {
+  const ids = await readChoice(req, res);
+  if (!ids) return;
+  const msgs = loadMsgs();
+  const archive = loadArchive();
+  const chosen = msgs.filter((m) => ids.has(m.id));
+  const moving = chosen.slice(0, Math.max(0, MAX_ARCHIVE - archive.length));
+  const moved = new Set(moving.map((m) => m.id));
+  const archivedAt = new Date().toISOString();
+  // Written to the archive before it leaves the inbox: a failure doubles a message, never loses it.
+  saveArchive([...archive, ...moving.map((m) => ({ ...unfiled(m), archivedAt }))]);
+  saveMsgs(msgs.filter((m) => !moved.has(m.id)));
+  sendJson(res, 200, { ok: true, archived: moving.length, kept: chosen.length - moving.length });
+}
+
+async function handleArchiveList(req, res) {
+  if (!checkPairCode(req, res, req.headers['x-pair-code'])) return;
+  sendJson(res, 200, { ok: true, max: MAX_ARCHIVE, messages: loadArchive().reverse() });
+}
+
+async function handleArchiveRestore(req, res) {
+  const ids = await readChoice(req, res);
+  if (!ids) return;
+  const archive = loadArchive();
+  const result = putBack(archive.filter((m) => ids.has(m.id)));
+  saveArchive(archive.filter((m) => !result.ids.has(m.id)));
+  sendJson(res, 200, { ok: true, restored: result.restored, kept: result.kept });
+}
+
+// Deleting from the archive is not forever: the messages go to the trash for TRASH_DAYS.
+async function handleArchiveDelete(req, res) {
+  const ids = await readChoice(req, res);
+  if (!ids) return;
+  const archive = loadArchive();
+  const gone = archive.filter((m) => ids.has(m.id));
+  addToTrash(gone);
+  saveArchive(archive.filter((m) => !ids.has(m.id)));
+  sendJson(res, 200, { ok: true, trashed: gone.length });
+}
+
+// Mutes or unmutes one sender, by name.
+async function handleMute(req, res) {
+  const body = await readJson(req);
+  if (!checkPairCode(req, res, body.pairCode)) return;
+  const sender = String(body.sender || '').trim().slice(0, 40);
+  if (!sender || typeof body.muted !== 'boolean') {
+    return sendJson(res, 400, { ok: false, error: 'sender and muted are required' });
+  }
+  const muting = loadMuting();
+  const others = muting.senders.filter((s) => s !== sender);
+  if (body.muted && others.length >= MAX_MUTED) {
+    return sendJson(res, 400, { ok: false, error: `at most ${MAX_MUTED} senders can be muted` });
+  }
+  muting.senders = body.muted ? [...others, sender].sort() : others;
+  writeData(MUTING_FILE, muting);
+  sendJson(res, 200, { ok: true, muting });
+}
+
+// Saves the quiet hours. The time zone comes from the phone, so "22:00" means the user's evening
+// even when the server's computer is set differently.
+async function handleQuiet(req, res) {
+  const body = await readJson(req);
+  if (!checkPairCode(req, res, body.pairCode)) return;
+  const { on, start, end, timeZone } = body;
+  const refuse = (error) => sendJson(res, 400, { ok: false, error });
+  if (typeof on !== 'boolean') return refuse('on must be true or false');
+  if (!CLOCK.test(start) || !CLOCK.test(end)) return refuse('start and end must be times like 22:00');
+  if (start === end) return refuse('start and end must differ');
+  try {
+    minutesNow(String(timeZone));
+  } catch {
+    return refuse('unknown time zone');
+  }
+  const muting = loadMuting();
+  muting.quiet = { on, start, end, timeZone: String(timeZone) };
+  writeData(MUTING_FILE, muting);
+  sendJson(res, 200, { ok: true, muting });
 }
 
 async function handleTrashList(req, res) {
@@ -421,7 +656,8 @@ async function handleTrashList(req, res) {
 }
 
 // Restore and delete forever both name their messages, so nothing unseen is touched.
-async function readTrashChoice(req, res) {
+// Reads a request that names messages, after checking the pairing code.
+async function readChoice(req, res) {
   const body = await readJson(req);
   if (!checkPairCode(req, res, body.pairCode)) return null;
   if (!Array.isArray(body.ids)) {
@@ -432,22 +668,17 @@ async function readTrashChoice(req, res) {
 }
 
 async function handleTrashRestore(req, res) {
-  const ids = await readTrashChoice(req, res);
+  const ids = await readChoice(req, res);
   if (!ids) return;
-  const msgs = loadMsgs();
   const trash = loadTrash();
-  const chosen = trash.filter((m) => ids.has(m.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  // The inbox holds MAX_MSGS. What doesn't fit stays in the trash; restoring never pushes a message out.
-  const back = chosen.slice(0, Math.max(0, MAX_MSGS - msgs.length));
-  const restored = new Set(back.map((m) => m.id));
-  const inbox = [...msgs.filter((m) => !restored.has(m.id)), ...back.map(({ deletedAt, ...m }) => m)];
-  saveMsgs(inbox.sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
-  saveTrash(trash.filter((m) => !restored.has(m.id)));
-  sendJson(res, 200, { ok: true, restored: back.length, kept: chosen.length - back.length });
+  // What doesn't fit in the inbox stays in the trash; restoring never pushes a message out.
+  const result = putBack(trash.filter((m) => ids.has(m.id)));
+  saveTrash(trash.filter((m) => !result.ids.has(m.id)));
+  sendJson(res, 200, { ok: true, restored: result.restored, kept: result.kept });
 }
 
 async function handleTrashDelete(req, res) {
-  const ids = await readTrashChoice(req, res);
+  const ids = await readChoice(req, res);
   if (!ids) return;
   const trash = loadTrash();
   const left = trash.filter((m) => !ids.has(m.id));
@@ -483,13 +714,15 @@ const server = http.createServer(async (req, res) => {
     const path = req.url.split('?')[0].slice(0, 80);
     // The tunnel check asks this every minute; only trouble is worth a line.
     if (path === '/api/health' && res.statusCode === 200) return;
-    console.log(`${new Date().toISOString()} ${req.socket.remoteAddress} ${req.method} ${path} ${res.statusCode}`);
+    console.log(`${logTime()} ${req.socket.remoteAddress} ${req.method} ${path} ${res.statusCode}`);
   });
+  res.acceptsGzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
   if (!isLocalPeer(req.socket.remoteAddress)) return sendJson(res, 403, { ok: false, error: 'local network only' });
   if (cameThroughTunnel(req) && !req.url.startsWith('/api/health')) host.countRequest();
   try {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/') return serveFile(res, 'index.html', 'text/html; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/words.js') return serveFile(res, 'words.js', 'text/javascript; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/sw.js') return serveFile(res, 'sw.js', 'text/javascript; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/manifest.webmanifest') {
       return serveFile(res, 'manifest.webmanifest', 'application/manifest+json');
@@ -499,6 +732,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { key: cfg.vapidPublic });
     }
     if (req.method === 'POST' && url.pathname === '/api/messages/clear') return await handleMessagesClear(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/messages/pin') return await handlePin(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/messages/archive') return await handleArchive(req, res);
+    if (req.method === 'GET' && url.pathname === '/api/archive') return await handleArchiveList(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/archive/restore') return await handleArchiveRestore(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/archive/delete') return await handleArchiveDelete(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/mute') return await handleMute(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/quiet') return await handleQuiet(req, res);
     if (req.method === 'GET' && url.pathname === '/api/trash') return await handleTrashList(req, res);
     if (req.method === 'POST' && url.pathname === '/api/trash/restore') return await handleTrashRestore(req, res);
     if (req.method === 'POST' && url.pathname === '/api/trash/delete') return await handleTrashDelete(req, res);
@@ -517,7 +757,7 @@ const server = http.createServer(async (req, res) => {
     res.end('not found');
   } catch (err) {
     const status = err.status || 500;
-    if (status === 500) console.error(err);
+    if (status === 500) console.error(logTime(), err);
     sendJson(res, status, { ok: false, error: status === 500 ? 'server error' : err.message });
   }
 });
@@ -527,6 +767,7 @@ server.listen(PORT, HOST, () => {
   if (LAN) {
     for (const ip of lanAddresses()) console.log(`home network (not encrypted): http://${ip}:${PORT}`);
   }
+  console.log(`${logTime()} started; log times are ${process.env.LOG_UTC === '1' ? 'UTC' : 'local time'}`);
   host.start();
   // Expired trash goes even if nobody opens the app.
   loadTrash();
