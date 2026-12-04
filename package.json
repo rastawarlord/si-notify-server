@@ -19,6 +19,6 @@
     "node": ">=20"
   },
   "dependencies": {
-    "web-push": "^3.6.7"
+    "web-push": "^4.0.0"
   }
 }
