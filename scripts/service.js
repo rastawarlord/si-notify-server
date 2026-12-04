@@ -16,9 +16,9 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 // macOS will not let launchd itself write inside Documents, so the log goes where Mac logs live.
 const LOG = (process.platform === 'darwin' && !process.argv.includes('--platform'))
-  ? path.join(os.homedir(), 'Library', 'Logs', 'si-push-server.log')
+  ? path.join(os.homedir(), 'Library', 'Logs', 'si-notify-server.log')
   : path.join(ROOT, 'data', 'server.log');
-const LABEL = 'local.si-push.server';
+const LABEL = 'local.si-notify.server';
 
 const args = process.argv.slice(2);
 const action = args[0];
@@ -87,9 +87,9 @@ const services = {
     },
   },
   linux: {
-    file: path.join(os.homedir(), '.config', 'systemd', 'user', 'si-push.service'),
+    file: path.join(os.homedir(), '.config', 'systemd', 'user', 'si-notify.service'),
     content: (env) => `[Unit]
-Description=SI Push server
+Description=SI Notify server
 After=network-online.target
 
 [Service]
@@ -106,29 +106,29 @@ WantedBy=default.target
 `,
     install() {
       execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'inherit' });
-      execFileSync('systemctl', ['--user', 'enable', '--now', 'si-push'], { stdio: 'inherit' });
+      execFileSync('systemctl', ['--user', 'enable', '--now', 'si-notify'], { stdio: 'inherit' });
       console.log('To keep it running when you are not signed in: loginctl enable-linger');
     },
     uninstall() {
-      spawnSync('systemctl', ['--user', 'disable', '--now', 'si-push'], { stdio: 'inherit' });
+      spawnSync('systemctl', ['--user', 'disable', '--now', 'si-notify'], { stdio: 'inherit' });
     },
     status() {
-      return spawnSync('systemctl', ['--user', 'is-active', 'si-push'], { encoding: 'utf8' }).stdout.trim() || 'not installed';
+      return spawnSync('systemctl', ['--user', 'is-active', 'si-notify'], { encoding: 'utf8' }).stdout.trim() || 'not installed';
     },
   },
   win32: {
-    file: path.join(ROOT, 'data', 'si-push-service.cmd'),
+    file: path.join(ROOT, 'data', 'si-notify-service.cmd'),
     content: (env) => `@echo off\r\n${Object.entries(env).map(([k, v]) => `set "${k}=${k === 'PATH' ? `${v};%PATH%` : v}"`).join('\r\n')}\r\ncd /d "${ROOT}"\r\n:again\r\n"${process.execPath}" server.js >> "${LOG}" 2>&1\r\ntimeout /t 5 /nobreak >nul\r\ngoto again\r\n`,
     install(file) {
-      execFileSync('schtasks', ['/Create', '/F', '/SC', 'ONLOGON', '/TN', 'SIPushServer', '/TR', `"${file}"`], { stdio: 'inherit' });
-      execFileSync('schtasks', ['/Run', '/TN', 'SIPushServer'], { stdio: 'inherit' });
+      execFileSync('schtasks', ['/Create', '/F', '/SC', 'ONLOGON', '/TN', 'SINotifyServer', '/TR', `"${file}"`], { stdio: 'inherit' });
+      execFileSync('schtasks', ['/Run', '/TN', 'SINotifyServer'], { stdio: 'inherit' });
     },
     uninstall() {
-      spawnSync('schtasks', ['/End', '/TN', 'SIPushServer'], { stdio: 'ignore' });
-      spawnSync('schtasks', ['/Delete', '/F', '/TN', 'SIPushServer'], { stdio: 'inherit' });
+      spawnSync('schtasks', ['/End', '/TN', 'SINotifyServer'], { stdio: 'ignore' });
+      spawnSync('schtasks', ['/Delete', '/F', '/TN', 'SINotifyServer'], { stdio: 'inherit' });
     },
     status() {
-      const out = spawnSync('schtasks', ['/Query', '/TN', 'SIPushServer'], { encoding: 'utf8' });
+      const out = spawnSync('schtasks', ['/Query', '/TN', 'SINotifyServer'], { encoding: 'utf8' });
       return out.status === 0 ? out.stdout.trim() : 'not installed';
     },
   },

@@ -10,7 +10,7 @@ title="${1:?usage: notify.sh <title> <body>}"
 body="${2:-}"
 source_name="${3:-}"
 state="${4:-ok}"
-secrets="$HOME/.config/secrets/super-intelligent-push.json"
+secrets="$HOME/.config/secrets/si-notify.json"
 port="${PORT:-8787}"
 
 token=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["notifyToken"])' "$secrets")

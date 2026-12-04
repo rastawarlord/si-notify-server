@@ -1,4 +1,4 @@
-"""End-to-end tests: sender/si_push.py against a throwaway copy of the server.
+"""End-to-end tests: sender/si_notify.py against a throwaway copy of the server.
 
 Run: npm test
 The throwaway server comes from harness.py.
@@ -86,7 +86,7 @@ class SenderTest(ServerCase):
         result = self.sender("mcp", stdin="not json\n" + "".join(json.dumps(x) + "\n" for x in lines))
         replies = {r["id"]: r for r in map(json.loads, result.stdout.splitlines())}
         self.assertEqual(replies[None]["error"]["code"], -32700)
-        self.assertEqual(replies[1]["result"]["serverInfo"]["name"], "si-push")
+        self.assertEqual(replies[1]["result"]["serverInfo"]["name"], "si-notify")
         self.assertEqual([t["name"] for t in replies[2]["result"]["tools"]], ["send_notification", "set_status"])
         self.assertNotIn("isError", replies[3]["result"])
         self.assertTrue(replies[4]["result"]["isError"])
@@ -171,16 +171,16 @@ class SenderTest(ServerCase):
 
     def test_failures_stay_quiet(self):
         stop = json.dumps({"hook_event_name": "Stop"})
-        for env in ({"SI_PUSH_URL": "http://127.0.0.1:1"}, {"SI_PUSH_TOKEN": "wrong-secret-value"}):
+        for env in ({"SI_NOTIFY_URL": "http://127.0.0.1:1"}, {"SI_NOTIFY_TOKEN": "wrong-secret-value"}):
             result = self.sender("hook", "claude-code", stdin=stop, **env)
             self.assertEqual((result.returncode, result.stdout.strip()), (0, "{}"))
             self.assertNotIn("wrong-secret-value", result.stdout + result.stderr)
         self.assertEqual(self.sender("hook", "claude-code", stdin="garbage").stdout.strip(), "{}")
-        self.assertEqual(self.sender("send", "x", SI_PUSH_URL="ftp://example.com").returncode, 1)
+        self.assertEqual(self.sender("send", "x", SI_NOTIFY_URL="ftp://example.com").returncode, 1)
 
     def test_setup_saves_a_private_file(self):
         result = self.sender("setup", stdin="http://192.168.1.5:8787\ntyped-token\nLaptop\n")
-        path = os.path.join(self.home, ".config", "secrets", "si-push-sender.json")
+        path = os.path.join(self.home, ".config", "secrets", "si-notify-sender.json")
         self.addCleanup(os.remove, path)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("not encrypted", result.stdout)

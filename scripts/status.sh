@@ -5,7 +5,7 @@ set -euo pipefail
 
 source_name="${1:?usage: status.sh <sender name> <ok|working|waiting|error>}"
 state="${2:?usage: status.sh <sender name> <ok|working|waiting|error>}"
-secrets="$HOME/.config/secrets/super-intelligent-push.json"
+secrets="$HOME/.config/secrets/si-notify.json"
 port="${PORT:-8787}"
 
 token=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["notifyToken"])' "$secrets")

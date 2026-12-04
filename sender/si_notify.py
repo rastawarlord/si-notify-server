@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Connect an AI assistant, agent or script to SI Push. Standard library only; macOS, Windows, Linux.
+"""Connect an AI assistant, agent or script to SI Notify. Standard library only; macOS, Windows, Linux.
 
-  si_push.py setup                      save the server address and notify token for this computer
-  si_push.py send TITLE [BODY]          send one notification
-  si_push.py status STATE               update the bubble only (ok, working, waiting, error)
-  si_push.py run -- COMMAND ...         run a command, notify when it ends
-  si_push.py hook claude-code|gemini-cli    lifecycle hook, event JSON on stdin
-  si_push.py codex-notify JSON          Codex "notify" program
-  si_push.py mcp                        MCP server on stdio
-  si_push.py snippet TOOL               print the configuration to paste into a tool
+  si_notify.py setup                      save the server address and notify token for this computer
+  si_notify.py send TITLE [BODY]          send one notification
+  si_notify.py status STATE               update the bubble only (ok, working, waiting, error)
+  si_notify.py run -- COMMAND ...         run a command, notify when it ends
+  si_notify.py hook claude-code|gemini-cli    lifecycle hook, event JSON on stdin
+  si_notify.py codex-notify JSON          Codex "notify" program
+  si_notify.py mcp                        MCP server on stdio
+  si_notify.py snippet TOOL               print the configuration to paste into a tool
 
 Options for every command except setup and snippet: --from "Tool name".
 Prompts, replies and the notify token are never sent in a message or printed.
@@ -26,8 +26,8 @@ import urllib.error
 import urllib.request
 
 HOME = os.path.expanduser("~")
-SENDER_CONFIG = os.path.join(HOME, ".config", "secrets", "si-push-sender.json")
-SERVER_SECRETS = os.path.join(HOME, ".config", "secrets", "super-intelligent-push.json")
+SENDER_CONFIG = os.path.join(HOME, ".config", "secrets", "si-notify-sender.json")
+SERVER_SECRETS = os.path.join(HOME, ".config", "secrets", "si-notify.json")
 STATUSES = ("ok", "working", "waiting", "error")
 HEARTBEAT_SECONDS = 30
 TIMEOUT_SECONDS = 8
@@ -51,9 +51,9 @@ def load_config():
     """Environment first, then this computer's sender file, then the server's own secrets."""
     own = read_json_file(SENDER_CONFIG)
     server = read_json_file(SERVER_SECRETS)
-    url = os.environ.get("SI_PUSH_URL") or own.get("url") or ("http://127.0.0.1:8787" if server else "")
-    token = os.environ.get("SI_PUSH_TOKEN") or own.get("token") or server.get("notifyToken") or ""
-    computer = os.environ.get("SI_PUSH_COMPUTER") or own.get("computer") or computer_name()
+    url = os.environ.get("SI_NOTIFY_URL") or own.get("url") or ("http://127.0.0.1:8787" if server else "")
+    token = os.environ.get("SI_NOTIFY_TOKEN") or own.get("token") or server.get("notifyToken") or ""
+    computer = os.environ.get("SI_NOTIFY_COMPUTER") or own.get("computer") or computer_name()
     return url.rstrip("/"), token, computer
 
 
@@ -71,7 +71,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def post(path, payload):
     url, token, _ = load_config()
     if not url or not token:
-        raise RuntimeError("Not set up. Run: si_push.py setup")
+        raise RuntimeError("Not set up. Run: si_notify.py setup")
     if not url.lower().startswith(("http://", "https://")):
         raise RuntimeError("The server address must start with http:// or https://")
     request = urllib.request.Request(
@@ -80,7 +80,7 @@ def post(path, payload):
         headers={
             "content-type": "application/json",
             "x-notify-token": token,
-            "user-agent": "si-push-sender/" + VERSION,
+            "user-agent": "si-notify-sender/" + VERSION,
         },
         method="POST",
     )
@@ -110,7 +110,7 @@ def heartbeat(tool, status):
     """Status only. Repeats of the same status are limited to one per HEARTBEAT_SECONDS."""
     name = "".join(c if c.isalnum() else "-" for c in sender_name(tool))
     user = str(os.getuid()) if hasattr(os, "getuid") else "user"
-    stamp = os.path.join(tempfile.gettempdir(), "si-push-{}-{}".format(user, name))
+    stamp = os.path.join(tempfile.gettempdir(), "si-notify-{}-{}".format(user, name))
     try:
         if time.time() - os.path.getmtime(stamp) < HEARTBEAT_SECONDS:
             with open(stamp, encoding="utf-8") as f:
@@ -162,7 +162,7 @@ def hook(tool_key, tool):
         if isinstance(event, dict):
             handle_event(tool or HOOK_TOOLS[tool_key], event)
     except Exception as err:  # A hook must never stop the tool it reports on.
-        print("si-push: {}".format(err), file=sys.stderr)
+        print("si-notify: {}".format(err), file=sys.stderr)
     # Both tools read stdout as JSON. An empty object changes nothing.
     print("{}")
     return 0
@@ -174,13 +174,13 @@ def codex_notify(argument, tool):
         if event.get("type") == "agent-turn-complete":
             notify(tool or "Codex", "Task finished", folder(event.get("cwd")), "ok")
     except Exception as err:
-        print("si-push: {}".format(err), file=sys.stderr)
+        print("si-notify: {}".format(err), file=sys.stderr)
     return 0
 
 
 def run(command, tool):
     if not command:
-        print("Usage: si_push.py run -- COMMAND ...", file=sys.stderr)
+        print("Usage: si_notify.py run -- COMMAND ...", file=sys.stderr)
         return 2
     label = os.path.basename(command[0])
     tool = tool or label
@@ -189,13 +189,13 @@ def run(command, tool):
         try:
             action()
         except RuntimeError as err:
-            print("si-push: {}".format(err), file=sys.stderr)
+            print("si-notify: {}".format(err), file=sys.stderr)
 
     report(lambda: set_status(tool, "working"))
     try:
         code = subprocess.call(command)
     except OSError as err:
-        print("si-push: cannot run {}: {}".format(label, err), file=sys.stderr)
+        print("si-notify: cannot run {}: {}".format(label, err), file=sys.stderr)
         code = 127
     except KeyboardInterrupt:
         code = 130
@@ -210,7 +210,7 @@ def run(command, tool):
 MCP_TOOLS = [
     {
         "name": "send_notification",
-        "description": "Send a notification to the user's phone through SI Push. Call it once, when a job "
+        "description": "Send a notification to the user's phone through SI Notify. Call it once, when a job "
                        "is finished or has failed. Do not include passwords, tokens or other secrets.",
         "inputSchema": {
             "type": "object",
@@ -224,7 +224,7 @@ MCP_TOOLS = [
     },
     {
         "name": "set_status",
-        "description": "Update this tool's status bubble in SI Push without sending a notification.",
+        "description": "Update this tool's status bubble in SI Notify without sending a notification.",
         "inputSchema": {
             "type": "object",
             "properties": {"status": {"type": "string", "enum": list(STATUSES)}},
@@ -241,7 +241,7 @@ def mcp_call(tool, name, args):
         if not title:
             raise RuntimeError("title is required")
         result = notify(tool, title, str(args.get("body") or ""), status)
-        return "Sent. It is in the SI Push message list; {} web push subscription(s) were alerted.".format(
+        return "Sent. It is in the SI Notify message list; {} web push subscription(s) were alerted.".format(
             result.get("sent", 0))
     set_status(tool, status)
     return "Status set to " + status
@@ -276,7 +276,7 @@ def mcp(tool):
             result = {
                 "protocolVersion": params.get("protocolVersion") or "2025-06-18",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "si-push", "title": "SI Push", "version": VERSION},
+                "serverInfo": {"name": "si-notify", "title": "SI Notify", "version": VERSION},
             }
         elif method == "ping":
             result = {}
@@ -339,7 +339,7 @@ def snippet(tool):
         print("notify = " + json.dumps([python, script, "codex-notify"]))
     elif tool == "mcp":
         print("# For apps that take MCP servers as JSON (for example under \"mcpServers\")")
-        print(json.dumps({"mcpServers": {"si-push": {"command": python, "args": [script, "mcp"]}}}, indent=2))
+        print(json.dumps({"mcpServers": {"si-notify": {"command": python, "args": [script, "mcp"]}}}, indent=2))
     else:
         print("Choose one of: claude-code, gemini-cli, codex, mcp", file=sys.stderr)
         return 2
@@ -384,7 +384,7 @@ def main(argv):
             print("Status set")
             return 0
     except RuntimeError as err:
-        print("si-push: {}".format(err), file=sys.stderr)
+        print("si-notify: {}".format(err), file=sys.stderr)
         return 1
     print(__doc__, file=sys.stderr)
     return 2

@@ -139,7 +139,7 @@ module.exports = function createHost({ port, dataDir, env = process.env }) {
     } else if (!loadFinder()) {
       fs.mkdirSync(dataDir, { recursive: true });
       fs.writeFileSync(finderFile, JSON.stringify({
-        topic: `sipush-${crypto.randomBytes(18).toString('hex')}`,
+        topic: `sinotify-${crypto.randomBytes(18).toString('hex')}`,
         key: crypto.randomBytes(32).toString('base64'),
       }), { mode: 0o600 });
     }
@@ -177,7 +177,7 @@ module.exports = function createHost({ port, dataDir, env = process.env }) {
   function hello(nonce) {
     const finder = loadFinder();
     if (!finder || !/^[A-Za-z0-9-]{16,64}$/.test(nonce)) return null;
-    return crypto.createHmac('sha256', Buffer.from(finder.key, 'base64')).update(`si-push-hello|${nonce}`).digest('hex');
+    return crypto.createHmac('sha256', Buffer.from(finder.key, 'base64')).update(`si-notify-hello|${nonce}`).digest('hex');
   }
 
   function newAddress() {
@@ -195,7 +195,7 @@ module.exports = function createHost({ port, dataDir, env = process.env }) {
     const command = process.platform === 'darwin'
       ? ['/usr/bin/caffeinate', ['-i', '-s', '-w', String(process.pid)]]
       : process.platform === 'linux'
-        ? ['systemd-inhibit', ['--what=idle:sleep', '--who=si-push', '--why=push server', 'sleep', 'infinity']]
+        ? ['systemd-inhibit', ['--what=idle:sleep', '--who=si-notify', '--why=SI Notify server', 'sleep', 'infinity']]
         : null;
     if (!command) return log('keeping the computer awake is not supported here; set it in the power settings');
     const helper = spawn(...command, { stdio: 'ignore' });

@@ -1,9 +1,9 @@
-# Action schema for a custom GPT, so it can report to SI Push. Not yet tried inside ChatGPT.
+# Action schema for a custom GPT, so it can report to SI Notify. Not yet tried inside ChatGPT.
 # Replace the server address with your https tunnel address. Authentication: API key, Bearer,
 # using the notify token. That stores the token with the GPT's provider.
 openapi: 3.1.0
 info:
-  title: SI Push
+  title: SI Notify
   version: 0.1.0
 servers:
   - url: https://YOUR-TUNNEL-ADDRESS

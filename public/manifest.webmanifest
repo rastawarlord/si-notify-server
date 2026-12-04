@@ -1,6 +1,6 @@
 {
-  "name": "SI Push",
-  "short_name": "SI Push",
+  "name": "SI Notify",
+  "short_name": "SI Notify",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

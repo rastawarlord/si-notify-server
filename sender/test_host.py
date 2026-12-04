@@ -170,7 +170,7 @@ class FinderTest(HostCase):
         self.assertEqual(self.opened(finder["key"], body)["url"], self.url)
         proof = json.loads(self.request("/api/hello?nonce=" + NONCE)[2])["proof"]
         import base64
-        expected = hmac.new(base64.b64decode(finder["key"]), b"si-push-hello|" + NONCE.encode(), hashlib.sha256)
+        expected = hmac.new(base64.b64decode(finder["key"]), b"si-notify-hello|" + NONCE.encode(), hashlib.sha256)
         self.assertEqual(proof, expected.hexdigest())
         self.assertEqual(self.request("/api/hello?nonce=short")[0], 404)
         self.assertEqual(self.finder()[1]["key"], finder["key"], "asking again changes nothing")

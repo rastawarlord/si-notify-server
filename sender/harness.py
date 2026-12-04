@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SENDER = os.path.join(ROOT, "sender", "si_push.py")
+SENDER = os.path.join(ROOT, "sender", "si_notify.py")
 TOKEN, PAIR = "test-token", "test-pair-code"
 
 
@@ -42,14 +42,14 @@ class ServerCase(unittest.TestCase):
         os.makedirs(secrets)
         cls.keys = json.loads(subprocess.check_output(
             ["node", "-e", "console.log(JSON.stringify(require('web-push').generateVAPIDKeys()))"], cwd=cls.dir))
-        with open(os.path.join(secrets, "super-intelligent-push.json"), "w") as f:
+        with open(os.path.join(secrets, "si-notify.json"), "w") as f:
             json.dump({"vapidPublic": cls.keys["publicKey"], "vapidPrivate": cls.keys["privateKey"],
                        "vapidSubject": "mailto:test@example.com", "notifyToken": TOKEN, "pairCode": PAIR}, f)
         cls.port = free_port()
         cls.url = "http://127.0.0.1:{}".format(cls.port)
-        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("SI_PUSH_")}
-        cls.env.update(HOME=cls.home, USERPROFILE=cls.home, TMPDIR=cls.dir, SI_PUSH_URL=cls.url,
-                       SI_PUSH_COMPUTER="Test")
+        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("SI_NOTIFY_")}
+        cls.env.update(HOME=cls.home, USERPROFILE=cls.home, TMPDIR=cls.dir, SI_NOTIFY_URL=cls.url,
+                       SI_NOTIFY_COMPUTER="Test")
         cls.log = os.path.join(cls.dir, "server.log")
         cls.start_server()
 
@@ -80,7 +80,7 @@ class ServerCase(unittest.TestCase):
 
     def setUp(self):
         for name in os.listdir(self.dir):
-            if name.startswith("si-push-"):
+            if name.startswith("si-notify-"):
                 os.remove(os.path.join(self.dir, name))
         shutil.rmtree(os.path.join(self.dir, "data"), ignore_errors=True)
 

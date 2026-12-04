@@ -1,4 +1,4 @@
-# super-intelligent-push-server
+# si-notify-server
 
 Sends one push notification to your iPhone when a task is finished. Any AI assistant, agent or script can send it. It runs on the Mac now. Later it can become an iOS app on the App Store.
 
@@ -7,14 +7,14 @@ Sends one push notification to your iPhone when a task is finished. Any AI assis
 - `server.js` runs on `127.0.0.1:8787` (optionally also on your home network, see below) and serves a small page that your iPhone adds to its Home Screen.
 - The iPhone subscribes once, using the pairing code you chose. The subscription is stored in `data/subscriptions.json` (gitignored).
 - `scripts/notify.sh` sends one push. The sender calls it once, as the last step, only when a task has concluded.
-- Secrets (VAPID keys, notify token, pairing code) are in `~/.config/secrets/super-intelligent-push.json`, mode 600. Nothing secret is in the repo.
+- Secrets (VAPID keys, notify token, pairing code) are in `~/.config/secrets/si-notify.json`, mode 600. Nothing secret is in the repo.
 
 iPhone only allows push for pages served over HTTPS, and only after the page is added to the Home Screen. A Cloudflare quick tunnel gives the Mac a public HTTPS address without an account.
 
 ## One-time setup
 
 ```
-cd ~/Documents/super-intelligent-push-server
+cd ~/Documents/si-notify-server
 npm run setup                  # type a pairing code when asked; values are not printed
 sudo port install cloudflared  # run this yourself in a plain terminal
 ```
@@ -24,7 +24,7 @@ sudo port install cloudflared  # run this yourself in a plain terminal
 Terminal 1:
 
 ```
-cd ~/Documents/super-intelligent-push-server && npm start
+cd ~/Documents/si-notify-server && npm start
 ```
 
 Terminal 2:
@@ -47,9 +47,9 @@ The server then starts when you sign in, starts again if it stops, runs its own 
 
 | System | What is installed | Keeps awake | Log | Tried |
 |---|---|---|---|---|
-| macOS | LaunchAgent `local.si-push.server` | Yes (`caffeinate`; closing the lid still sleeps) | `~/Library/Logs/si-push-server.log` | Yes, including a restart after the server was killed. Not yet across a reboot |
-| Linux | systemd user service `si-push` (`loginctl enable-linger` to run when signed out) | Yes (`systemd-inhibit`) | `data/server.log` | Generated file only |
-| Windows | Task `SIPushServer`, at sign-in | No: set it in the power settings | `data/server.log` | Generated file only |
+| macOS | LaunchAgent `local.si-notify.server` | Yes (`caffeinate`; closing the lid still sleeps) | `~/Library/Logs/si-notify-server.log` | Yes, including a restart after the server was killed. Not yet across a reboot |
+| Linux | systemd user service `si-notify` (`loginctl enable-linger` to run when signed out) | Yes (`systemd-inhibit`) | `data/server.log` | Generated file only |
+| Windows | Task `SINotifyServer`, at sign-in | No: set it in the power settings | `data/server.log` | Generated file only |
 
 A restart gives the quick tunnel a new address. Read it from the log, or turn on the address finder.
 
@@ -97,7 +97,7 @@ This traffic is **not encrypted**. Anyone who can watch your network can read th
 ## Pair the iPhone
 
 1. Open the address in Safari.
-2. Tap Share, then Add to Home Screen. Open **SI Push** from the new icon.
+2. Tap Share, then Add to Home Screen. Open **SI Notify** from the new icon.
 3. Enter your pairing code and tap **Enable notifications**. Allow notifications.
 
 Quick-tunnel addresses change when `cloudflared` restarts. For this web page, open the new address and pair again. The native app can follow it with the address finder.
@@ -110,16 +110,16 @@ scripts/notify.sh "Task done" "ctf-sandbox image built and tested"
 
 ## Connect AI assistants and agents
 
-`sender/si_push.py` (Python 3.8 or newer, nothing to install) works on macOS, Windows and Linux. On the computer that runs the server it needs no setup. On another computer, copy the file there and run it with `setup`, which asks for the server address and the notify token (hidden) and saves them for that computer only.
+`sender/si_notify.py` (Python 3.8 or newer, nothing to install) works on macOS, Windows and Linux. On the computer that runs the server it needs no setup. On another computer, copy the file there and run it with `setup`, which asks for the server address and the notify token (hidden) and saves them for that computer only.
 
 | Tool | How it reports | Print what to paste | Tried with the real tool |
 |---|---|---|---|
-| Claude Code | lifecycle hooks | `si_push.py snippet claude-code` | Yes (2.1.336) |
-| Apps that accept MCP servers (for example Claude Desktop) | `send_notification` and `set_status` tools | `si_push.py snippet mcp` | Yes, with Claude Code as the client only |
-| Gemini CLI | lifecycle hooks | `si_push.py snippet gemini-cli` | No |
-| Codex CLI | `notify` program (finished turns only) | `si_push.py snippet codex` | No |
+| Claude Code | lifecycle hooks | `si_notify.py snippet claude-code` | Yes (2.1.336) |
+| Apps that accept MCP servers (for example Claude Desktop) | `send_notification` and `set_status` tools | `si_notify.py snippet mcp` | Yes, with Claude Code as the client only |
+| Gemini CLI | lifecycle hooks | `si_notify.py snippet gemini-cli` | No |
+| Codex CLI | `notify` program (finished turns only) | `si_notify.py snippet codex` | No |
 | Custom GPT in ChatGPT | Action over the https tunnel: `docs/chatgpt-action.yaml` | | No |
-| Any command line agent or script | `si_push.py run -- COMMAND ...` or `si_push.py send "Title" "Body"` | | Yes |
+| Any command line agent or script | `si_notify.py run -- COMMAND ...` or `si_notify.py send "Title" "Body"` | | Yes |
 | Anything that can make a web request | see below | | Yes |
 
 `snippet` only prints. Paste it into the tool's own settings yourself. With MCP the assistant decides when to call the tool, so tell it to (for example "notify me when you're done"). Hooks and `notify` fire by themselves.

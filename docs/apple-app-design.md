@@ -1,4 +1,4 @@
-# super-intelligent-push-server native Apple app: design
+# si-notify-server native Apple app: design
 
 Status: draft for review. Nothing here is built yet.
 
@@ -27,7 +27,7 @@ Costs and limits:
 ```
 Task ends
   -> scripts/notify.sh (unchanged)
-  -> super-intelligent-push server: store message, send APNs alert to every registered device
+  -> si-notify server: store message, send APNs alert to every registered device
        (category TASK_MESSAGE, actions: Acknowledge)
   -> iPhone / iPad / Watch show the alert once
 
@@ -49,7 +49,7 @@ Acknowledge (any device, notification action or in-app):
   - `POST /api/messages/ack` (existing): now authenticated by device secret; sends silent clears to other devices.
 - **Web push:** keep it during the transition. Retire it once the native app is verified.
 
-### App (`SuperIntelligentPush`, one universal iOS/iPadOS app, plus a watchOS extension)
+### App (`SINotify`, one universal iOS/iPadOS app, plus a watchOS extension)
 
 Screens:
 - **Pair:** enter the server address and pairing code once. Store the device secret in the Keychain.
@@ -101,7 +101,7 @@ Notification handling:
 2. **Server location:** keep it on the Mac (alerts stop when the Mac sleeps), or move it to dockerhost (always on, but the APNs key and message store move there too)?
 3. **Watch app:** mirrored alerts only (simpler), or a standalone Watch app?
 4. **Web push:** retire it once the native app works, or keep it as a fallback?
-5. **App name and bundle ID:** see decision 5 below; the final bundle ID is `com.<you>.superintelligentpush`.
+5. **App name and bundle ID:** see decision 5 below; the final bundle ID is `com.<you>.sinotify`.
 
 ## Decisions (recorded 2026-12-03)
 
@@ -110,6 +110,6 @@ Notification handling:
 2. **Server location:** the Mac only. Nothing goes on dockerhost, because the app is Apple.
 3. **Watch:** mirrored alerts only for now. A standalone Watch app comes later.
 4. **Web push:** kept, not retired, and not developed further for now. It is frozen as the fallback and archived for later.
-5. **Names:** the app is **Super Intelligent Push** (Xcode project `SuperIntelligentPush`) and the server is `super-intelligent-push-server`. Both are tool-neutral: any AI assistant, agent or script can send pushes. Bundle ID for now: `local.superintelligentpush`.
+5. **Names:** the app is **SI Notify** (Xcode project `SINotify`) and the server is `si-notify-server`. Both are tool-neutral: any AI assistant, agent or script can send pushes. Bundle ID for now: `local.sinotify`.
 
 Scope now: Phase 1 is the mirror-alerts app. Build the app shell, the message list, and the Keychain pairing against the existing server endpoints, with local notifications for testing. Add APNs silent clears after enrolment.

@@ -1,4 +1,4 @@
-// super-intelligent-push-server: sends a Web Push to subscribed iPhones when a task or AI agent run is finished.
+// si-notify-server: sends a Web Push to subscribed iPhones when a task or AI agent run is finished.
 // Listens on 127.0.0.1 unless started with LAN=1, which also accepts devices on the home network over
 // plain http. The public HTTPS address comes from a tunnel (see README).
 'use strict';
@@ -12,7 +12,7 @@ const crypto = require('node:crypto');
 const webpush = require('web-push');
 const createHost = require('./host');
 
-const SECRETS = path.join(os.homedir(), '.config', 'secrets', 'super-intelligent-push.json');
+const SECRETS = path.join(os.homedir(), '.config', 'secrets', 'si-notify.json');
 const SUBS_FILE = path.join(__dirname, 'data', 'subscriptions.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const LAN = process.env.LAN === '1';
@@ -523,7 +523,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`super-intelligent-push-server listening on http://127.0.0.1:${PORT}`);
+  console.log(`si-notify-server listening on http://127.0.0.1:${PORT}`);
   if (LAN) {
     for (const ip of lanAddresses()) console.log(`home network (not encrypted): http://${ip}:${PORT}`);
   }

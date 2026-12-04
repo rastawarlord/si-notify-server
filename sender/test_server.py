@@ -289,7 +289,7 @@ class ScriptsTest(ServerCase):
         env = dict(self.env, HOME=home, NODE_PATH=os.path.join(ROOT, "node_modules"))
         run = lambda code: subprocess.run(["node", os.path.join(ROOT, "scripts", "setup.js")], input=code,
                                           capture_output=True, text=True, timeout=30, env=env)
-        path = os.path.join(home, ".config", "secrets", "super-intelligent-push.json")
+        path = os.path.join(home, ".config", "secrets", "si-notify.json")
         self.assertEqual(run("abc\n").returncode, 1)
         self.assertFalse(os.path.exists(path))
         result = run("long-enough-code\n")

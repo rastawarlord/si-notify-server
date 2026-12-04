@@ -1,4 +1,4 @@
-// One-time setup. Creates ~/.config/secrets/super-intelligent-push.json (mode 600) with:
+// One-time setup. Creates ~/.config/secrets/si-notify.json (mode 600) with:
 //   VAPID keys (identify this server to Apple's push service),
 //   a notify token (lets a tool or AI agent send a push), and
 //   a pairing code you choose (the code your iPhone enters once to subscribe).
@@ -13,7 +13,7 @@ const readline = require('node:readline');
 const webpush = require('web-push');
 
 const dir = path.join(os.homedir(), '.config', 'secrets');
-const file = path.join(dir, 'super-intelligent-push.json');
+const file = path.join(dir, 'si-notify.json');
 
 async function main() {
   if (fs.existsSync(file)) {
