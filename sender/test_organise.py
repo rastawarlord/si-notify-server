@@ -94,6 +94,15 @@ class PinTest(Organise):
         self.assertEqual(self.ok("/api/messages/pin", ids=self.ids("Keep"), pinned=False)["changed"], 1)
         self.assertNotIn("pinned", self.inbox()["messages"][0])
 
+    def test_ack_only_marks_the_named_messages(self):
+        self.notify(title="Read")
+        self.notify(title="Unread")
+        self.assertEqual(self.inbox()["unacked"], 2)
+        reply = self.ok("/api/messages/ack", ids=self.ids("Read"))
+        self.assertEqual(reply["unacked"], 1)
+        acked = {m["title"]: m["acked"] for m in self.inbox()["messages"]}
+        self.assertEqual(acked, {"Read": True, "Unread": False})
+
     def test_clear_all_leaves_pins_but_a_named_pin_goes(self):
         self.notify(title="Pinned")
         self.notify(title="Plain")
@@ -140,6 +149,26 @@ class ArchiveTest(Organise):
         self.assertEqual(self.ok("/api/archive/restore", ids=chosen)["restored"], 2)
         self.assertEqual((self.titles(), self.inbox()["archive"]), (["Three", "Two", "One"], 0))
         self.assertTrue(all("archivedAt" not in m for m in self.inbox()["messages"]))
+
+    def test_archive_acts_only_on_the_named_messages(self):
+        for name in ("One", "Two", "Three"):
+            self.notify(title=name)
+        self.assertEqual(self.ok("/api/messages/archive", ids=self.ids("One", "Two"))["archived"], 2)
+        self.assertEqual((self.titles(), self.inbox()["archive"]), (["Three"], 2))
+        self.assertEqual(sorted(self.titles(self.listed("/api/archive"))), ["One", "Two"])
+
+    def test_trash_restore_and_delete_act_only_on_the_named_messages(self):
+        for name in ("One", "Two", "Three"):
+            self.notify(title=name)
+        self.ok("/api/messages/clear", ids=self.ids("One", "Two", "Three"))
+        self.assertEqual(self.titles(), [])
+        trash = {m["title"]: m["id"] for m in self.listed("/api/trash")}
+        self.assertEqual(self.ok("/api/trash/restore", ids=[trash["One"]])["restored"], 1)
+        self.assertEqual(self.titles(), ["One"])
+        self.assertEqual(sorted(self.titles(self.listed("/api/trash"))), ["Three", "Two"])
+        self.assertEqual(self.ok("/api/trash/delete", ids=[trash["Two"]])["deleted"], 1)
+        self.assertEqual(self.titles(self.listed("/api/trash")), ["Three"])
+        self.assertEqual(self.titles(), ["One"])
 
     def test_deleting_from_the_archive_goes_to_trash(self):
         self.notify(title="Old news")
