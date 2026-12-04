@@ -19,6 +19,8 @@ iPhone only allows push for pages served over HTTPS, and only after the page is 
 
 ## One-time setup
 
+Needs Node.js 20.19 or newer.
+
 ```
 cd ~/Documents/si-notify-server
 npm install                    # once

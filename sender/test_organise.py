@@ -4,6 +4,7 @@ import datetime
 import gzip
 import json
 import os
+import time
 import unittest
 import urllib.request
 
@@ -46,6 +47,43 @@ class Organise(ServerCase):
     def stored(number, **extra):
         return dict({"id": "id-{}".format(number), "title": str(number), "body": "", "acked": True,
                      "createdAt": "2026-01-01T00:00:{:09.3f}Z".format(number / 1000)}, **extra)
+
+
+class CountTest(Organise):
+    """The inbox reply says how many messages are put away. The server remembers those numbers."""
+
+    def counts(self):
+        reply = self.inbox()
+        return reply["archive"], reply["trash"]
+
+    @staticmethod
+    def deleted(number, ago):
+        when = datetime.datetime.now(datetime.timezone.utc) - ago
+        return Organise.stored(number, deletedAt=when.strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
+
+    def test_counts_follow_every_change(self):
+        self.notify(title="One")
+        self.notify(title="Two")
+        self.assertEqual(self.counts(), (0, 0))
+        self.ok("/api/messages/archive", ids=self.ids("One"))
+        self.assertEqual(self.counts(), (1, 0))
+        self.ok("/api/archive/delete", ids=[m["id"] for m in self.listed("/api/archive")])
+        self.assertEqual(self.counts(), (0, 1))
+
+    def test_counts_follow_a_file_changed_behind_the_server(self):
+        self.fill("archive.json", [self.stored(1)])
+        self.assertEqual(self.counts()[0], 1)
+        self.fill("archive.json", [self.stored(1), self.stored(2), self.stored(3)])
+        self.assertEqual(self.counts()[0], 3)
+        os.remove(self.data_file("archive.json"))
+        self.assertEqual(self.counts()[0], 0)
+
+    def test_a_message_that_expires_leaves_the_count(self):
+        almost = datetime.timedelta(days=30) - datetime.timedelta(seconds=3)
+        self.fill("trash.json", [self.deleted(1, almost), self.deleted(2, datetime.timedelta(days=1))])
+        self.assertEqual(self.counts()[1], 2)
+        time.sleep(4)
+        self.assertEqual(self.counts()[1], 1)
 
 
 class PinTest(Organise):

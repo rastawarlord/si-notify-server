@@ -10,6 +10,8 @@ iPhone 发送推送通知，并为 [SI Notify 应用](https://github.com/rastawa
 
 ## 安装
 
+需要 Node.js 20.19 或更高版本。
+
 ```bash
 cd ~/Documents/si-notify-server && npm install
 ```

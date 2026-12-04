@@ -16,9 +16,9 @@
     "service:uninstall": "node scripts/service.js uninstall"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19"
   },
   "dependencies": {
-    "web-push": "^3.6.7"
+    "web-push": "^4.0.0"
   }
 }

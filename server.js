@@ -189,6 +189,7 @@ function silenceReason(source, status) {
 // Deleted messages wait in the trash for TRASH_DAYS, then are gone for good.
 const TRASH_FILE = path.join(__dirname, 'data', 'trash.json');
 const TRASH_DAYS = 30;
+const DAY = 24 * 60 * 60 * 1000;
 const MAX_TRASH = 5000;
 
 function saveTrash(trash) {
@@ -204,11 +205,33 @@ function loadTrash() {
   } catch {
     return [];
   }
-  const oldest = Date.now() - TRASH_DAYS * 24 * 60 * 60 * 1000;
+  const oldest = Date.now() - TRASH_DAYS * DAY;
   const kept = all.filter((m) => Date.parse(m.deletedAt) > oldest);
   if (kept.length !== all.length) saveTrash(kept);
   return kept;
 }
+
+// The app asks for the inbox every few seconds and only needs to know how many messages are in the
+// archive and the trash. Both files can grow to thousands of messages, so a count is kept until the
+// file changes, or until the next message in the trash is due to expire.
+const counted = new Map();
+function countIn(file, load, expiresAt = () => Infinity) {
+  let stamp = 'missing';
+  try {
+    const { mtimeMs, ctimeMs, size, ino } = fs.statSync(file);
+    stamp = `${mtimeMs}:${ctimeMs}:${size}:${ino}`;
+  } catch {
+    // No file yet: nothing in it.
+  }
+  const known = counted.get(file);
+  if (known && known.stamp === stamp && Date.now() < known.until) return known.count;
+  const list = load();
+  const until = list.reduce((soonest, m) => Math.min(soonest, expiresAt(m)), Infinity);
+  counted.set(file, { stamp, until, count: list.length });
+  return list.length;
+}
+const trashCount = () => countIn(TRASH_FILE, loadTrash, (m) => Date.parse(m.deletedAt) + TRASH_DAYS * DAY);
+const archiveCount = () => countIn(ARCHIVE_FILE, loadArchive);
 
 // AI tools and scripts that have reported in, one entry per name.
 const CONNS_FILE = path.join(__dirname, 'data', 'connections.json');
@@ -516,7 +539,7 @@ async function handleMessagesList(req, res) {
   if (!checkPairCode(req, res, req.headers['x-pair-code'])) return;
   const msgs = loadMsgs().slice().reverse();
   sendJson(res, 200, { ok: true, unacked: unackedCount(msgs), messages: msgs, connections: loadConns(), server: host.status(),
-    trash: loadTrash().length, archive: loadArchive().length, muting: loadMuting() });
+    trash: trashCount(), archive: archiveCount(), muting: loadMuting() });
 }
 
 async function handleMessagesAck(req, res) {
