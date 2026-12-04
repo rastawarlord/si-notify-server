@@ -57,6 +57,8 @@ A restart gives the quick tunnel a new address. Read it from the log, or turn on
 
 Every 60 seconds the server asks its own public address for `/api/health`. The app's Home screen shows the computer's name, whether it is being kept awake, and the tunnel's state and last check. A quick tunnel that exits is started again. One that fails 3 checks is replaced, but only while `https://one.one.one.one` still answers, so an internet outage doesn't throw the address away.
 
+The status also carries the number of requests that came through the tunnel in the last minute (`perMinute`), which the app draws as traffic. The app's own checks count; health checks don't.
+
 ## Address finder
 
 Off until you turn it on in the app (Settings > Address finder). Needs a tunnel or `--public-url`.
@@ -159,7 +161,15 @@ Statuses: `ok` and `working` show green, `waiting` yellow, `error` red. The app 
 
 ## Clearing messages
 
-The app's **Clear all** deletes every message on the server (`POST /api/messages/clear`, with the pairing code). It can't be undone. Connection bubbles stay.
+The app's **Clear all** and swipe **Delete** move messages from `data/messages.json` to the trash, `data/trash.json` (`POST /api/messages/clear`; with `ids`, only those, otherwise all). The app sends the ids it asked you about, so a message that arrives meanwhile stays. Connection bubbles stay.
+
+Trashed messages are kept 30 days, then deleted for good. The trash holds at most 5000.
+
+- `GET /api/trash` lists it (pairing code in `x-pair-code`).
+- `POST /api/trash/restore` with `ids` puts messages back. The inbox holds 200; what doesn't fit stays in the trash.
+- `POST /api/trash/delete` with `ids` deletes forever.
+
+"Forever" means gone from the server's files. A backup of the computer, such as Time Machine, may still hold an older copy.
 
 ## Rules
 

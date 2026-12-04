@@ -3,6 +3,7 @@
 Run: npm test
 """
 
+import datetime
 import json
 import os
 import socket
@@ -69,6 +70,96 @@ class MessagesTest(ServerCase):
         self.assertEqual((inbox["messages"], inbox["unacked"], len(inbox["connections"])), ([], 0, 1))
         self.notify(title="After")
         self.assertEqual([m["title"] for m in self.inbox()["messages"]], ["After"])
+
+    def test_clear_with_ids_keeps_messages_the_user_has_not_seen(self):
+        self.notify(title="Seen")
+        seen = [m["id"] for m in self.inbox()["messages"]]
+        self.notify(title="Arrived later")
+        status, _, body = self.request("/api/messages/clear", {"pairCode": PAIR, "ids": seen})
+        self.assertEqual((status, json.loads(body)["unacked"]), (200, 1))
+        self.assertEqual([m["title"] for m in self.inbox()["messages"]], ["Arrived later"])
+        self.assertEqual(self.request("/api/messages/clear", {"pairCode": PAIR, "ids": []})[0], 200)
+        self.assertEqual(len(self.inbox()["messages"]), 1)
+
+    def trash(self):
+        status, _, body = self.request("/api/trash", headers={"x-pair-code": PAIR})
+        self.assertEqual(status, 200, body)
+        return json.loads(body)
+
+    def post_ids(self, path, ids, code=PAIR):
+        status, _, body = self.request(path, {"pairCode": code, "ids": ids})
+        return status, json.loads(body)
+
+    def test_cleared_messages_go_to_the_trash_and_come_back(self):
+        self.notify(title="Old")
+        self.notify(title="New")
+        ids = [m["id"] for m in self.inbox()["messages"]]
+        self.post_ids("/api/messages/clear", ids)
+        trash = self.trash()
+        self.assertEqual((trash["keepDays"], sorted(m["title"] for m in trash["messages"])), (30, ["New", "Old"]))
+        self.assertTrue(all(m["deletedAt"] for m in trash["messages"]))
+        self.assertEqual(self.inbox()["trash"], 2)
+        self.assertEqual(self.post_ids("/api/trash/restore", ids)[1]["restored"], 2)
+        inbox = self.inbox()
+        self.assertEqual(([m["title"] for m in inbox["messages"]], inbox["unacked"], inbox["trash"]), (["New", "Old"], 2, 0))
+        self.assertNotIn("deletedAt", inbox["messages"][0])
+
+    def test_delete_forever(self):
+        self.notify(title="Keep")
+        self.notify(title="Gone")
+        self.request("/api/messages/clear", {"pairCode": PAIR})
+        gone = [m["id"] for m in self.trash()["messages"] if m["title"] == "Gone"]
+        self.assertEqual(self.post_ids("/api/trash/delete", gone)[1]["deleted"], 1)
+        self.assertEqual([m["title"] for m in self.trash()["messages"]], ["Keep"])
+        with open(self.data_file("trash.json")) as f:
+            self.assertNotIn("Gone", f.read())
+
+    def test_trash_needs_the_code_and_names_its_messages(self):
+        self.notify(title="Safe")
+        self.request("/api/messages/clear", {"pairCode": PAIR})
+        ids = [m["id"] for m in self.trash()["messages"]]
+        self.assertEqual(self.request("/api/trash", headers={"x-pair-code": "wrong"})[0], 403)
+        for path in ("/api/trash/restore", "/api/trash/delete"):
+            self.assertEqual(self.post_ids(path, ids, code="wrong")[0], 403)
+            self.assertEqual(self.request(path, {"pairCode": PAIR})[0], 400)
+        self.assertEqual(len(self.trash()["messages"]), 1)
+
+    def test_trash_is_emptied_after_30_days(self):
+        self.notify(title="Expired")
+        self.notify(title="Recent")
+        self.request("/api/messages/clear", {"pairCode": PAIR})
+        with open(self.data_file("trash.json")) as f:
+            trash = json.load(f)
+        for message in trash:
+            days = 31 if message["title"] == "Expired" else 29
+            then = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
+            message["deletedAt"] = then.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        with open(self.data_file("trash.json"), "w") as f:
+            json.dump(trash, f)
+        self.assertEqual([m["title"] for m in self.trash()["messages"]], ["Recent"])
+        with open(self.data_file("trash.json")) as f:
+            self.assertNotIn("Expired", f.read())
+
+    def test_restoring_into_a_full_inbox_loses_nothing(self):
+        self.notify(title="Cleared")
+        self.request("/api/messages/clear", {"pairCode": PAIR})
+        ids = [m["id"] for m in self.trash()["messages"]]
+        for number in range(200):
+            self.notify(title=str(number))
+        reply = self.post_ids("/api/trash/restore", ids)[1]
+        self.assertEqual((reply["restored"], reply["kept"]), (0, 1))
+        self.assertEqual((len(self.inbox()["messages"]), len(self.trash()["messages"])), (200, 1))
+
+    def test_tunnel_traffic_is_counted(self):
+        def per_minute():
+            return self.inbox()["server"]["tunnel"]["perMinute"]
+        before = per_minute()
+        through = {"cf-connecting-ip": "203.0.113.9"}
+        for _ in range(3):
+            self.request("/api/vapid-public-key", headers=through)
+        self.request("/api/health", headers=through)
+        self.request("/api/vapid-public-key")
+        self.assertEqual(per_minute() - before, 3)
 
     def test_defaults_and_limits(self):
         self.notify()

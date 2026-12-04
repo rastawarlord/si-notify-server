@@ -70,6 +70,30 @@ function saveMsgs(msgs) {
   fs.writeFileSync(MSGS_FILE, JSON.stringify(msgs.slice(-MAX_MSGS), null, 2), { mode: 0o600 });
 }
 
+// Deleted messages wait in the trash for TRASH_DAYS, then are gone for good.
+const TRASH_FILE = path.join(__dirname, 'data', 'trash.json');
+const TRASH_DAYS = 30;
+const MAX_TRASH = 5000;
+
+function saveTrash(trash) {
+  fs.mkdirSync(path.dirname(TRASH_FILE), { recursive: true });
+  fs.writeFileSync(TRASH_FILE, JSON.stringify(trash.slice(-MAX_TRASH), null, 2), { mode: 0o600 });
+}
+
+// Reading the trash also drops what has expired.
+function loadTrash() {
+  let all;
+  try {
+    all = JSON.parse(fs.readFileSync(TRASH_FILE, 'utf8'));
+  } catch {
+    return [];
+  }
+  const oldest = Date.now() - TRASH_DAYS * 24 * 60 * 60 * 1000;
+  const kept = all.filter((m) => Date.parse(m.deletedAt) > oldest);
+  if (kept.length !== all.length) saveTrash(kept);
+  return kept;
+}
+
 // AI tools and scripts that have reported in, one entry per name.
 const CONNS_FILE = path.join(__dirname, 'data', 'connections.json');
 const MAX_CONNS = 50;
@@ -300,7 +324,8 @@ function checkPairCode(req, res, code) {
 async function handleMessagesList(req, res) {
   if (!checkPairCode(req, res, req.headers['x-pair-code'])) return;
   const msgs = loadMsgs().slice().reverse();
-  sendJson(res, 200, { ok: true, unacked: unackedCount(msgs), messages: msgs, connections: loadConns(), server: host.status() });
+  sendJson(res, 200, { ok: true, unacked: unackedCount(msgs), messages: msgs, connections: loadConns(), server: host.status(),
+    trash: loadTrash().length });
 }
 
 async function handleMessagesAck(req, res) {
@@ -374,12 +399,60 @@ async function handleStatus(req, res) {
   sendJson(res, 200, { ok: true });
 }
 
-// Removes every message. Connections stay.
+// Moves messages to the trash. Connections stay.
 async function handleMessagesClear(req, res) {
   const body = await readJson(req);
   if (!checkPairCode(req, res, body.pairCode)) return;
-  saveMsgs([]);
-  sendJson(res, 200, { ok: true, unacked: 0 });
+  // With ids, only those go: a message that arrived after the user was asked stays.
+  const ids = Array.isArray(body.ids) ? new Set(body.ids) : null;
+  const msgs = loadMsgs();
+  const gone = msgs.filter((m) => !ids || ids.has(m.id));
+  const left = msgs.filter((m) => ids && !ids.has(m.id));
+  const deletedAt = new Date().toISOString();
+  // The trash is written first: if anything fails, a message is doubled rather than lost.
+  saveTrash([...loadTrash(), ...gone.map((m) => ({ ...m, deletedAt }))]);
+  saveMsgs(left);
+  sendJson(res, 200, { ok: true, unacked: unackedCount(left), trashed: gone.length });
+}
+
+async function handleTrashList(req, res) {
+  if (!checkPairCode(req, res, req.headers['x-pair-code'])) return;
+  sendJson(res, 200, { ok: true, keepDays: TRASH_DAYS, messages: loadTrash().reverse() });
+}
+
+// Restore and delete forever both name their messages, so nothing unseen is touched.
+async function readTrashChoice(req, res) {
+  const body = await readJson(req);
+  if (!checkPairCode(req, res, body.pairCode)) return null;
+  if (!Array.isArray(body.ids)) {
+    sendJson(res, 400, { ok: false, error: 'ids is required' });
+    return null;
+  }
+  return new Set(body.ids);
+}
+
+async function handleTrashRestore(req, res) {
+  const ids = await readTrashChoice(req, res);
+  if (!ids) return;
+  const msgs = loadMsgs();
+  const trash = loadTrash();
+  const chosen = trash.filter((m) => ids.has(m.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // The inbox holds MAX_MSGS. What doesn't fit stays in the trash; restoring never pushes a message out.
+  const back = chosen.slice(0, Math.max(0, MAX_MSGS - msgs.length));
+  const restored = new Set(back.map((m) => m.id));
+  const inbox = [...msgs.filter((m) => !restored.has(m.id)), ...back.map(({ deletedAt, ...m }) => m)];
+  saveMsgs(inbox.sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+  saveTrash(trash.filter((m) => !restored.has(m.id)));
+  sendJson(res, 200, { ok: true, restored: back.length, kept: chosen.length - back.length });
+}
+
+async function handleTrashDelete(req, res) {
+  const ids = await readTrashChoice(req, res);
+  if (!ids) return;
+  const trash = loadTrash();
+  const left = trash.filter((m) => !ids.has(m.id));
+  saveTrash(left);
+  sendJson(res, 200, { ok: true, deleted: trash.length - left.length });
 }
 
 // Turns the finder on or off, or just reports it. The reply holds the finder's key, so it needs the code.
@@ -397,6 +470,13 @@ async function handleNewAddress(req, res) {
   sendJson(res, status, error ? { ok: false, error } : { ok: true });
 }
 
+// The tunnel program runs on this computer and says who it is forwarding for.
+function cameThroughTunnel(req) {
+  const peer = req.socket.remoteAddress || '';
+  const local = peer === '::1' || peer.replace(/^::ffff:/, '').startsWith('127.');
+  return local && Boolean(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']);
+}
+
 const server = http.createServer(async (req, res) => {
   // One line per request. Never headers, bodies or query strings: they can hold codes and tokens.
   res.on('finish', () => {
@@ -406,6 +486,7 @@ const server = http.createServer(async (req, res) => {
     console.log(`${new Date().toISOString()} ${req.socket.remoteAddress} ${req.method} ${path} ${res.statusCode}`);
   });
   if (!isLocalPeer(req.socket.remoteAddress)) return sendJson(res, 403, { ok: false, error: 'local network only' });
+  if (cameThroughTunnel(req) && !req.url.startsWith('/api/health')) host.countRequest();
   try {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/') return serveFile(res, 'index.html', 'text/html; charset=utf-8');
@@ -418,6 +499,9 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { key: cfg.vapidPublic });
     }
     if (req.method === 'POST' && url.pathname === '/api/messages/clear') return await handleMessagesClear(req, res);
+    if (req.method === 'GET' && url.pathname === '/api/trash') return await handleTrashList(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/trash/restore') return await handleTrashRestore(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/trash/delete') return await handleTrashDelete(req, res);
     if (req.method === 'GET' && url.pathname === '/api/hello') {
       const proof = host.hello(url.searchParams.get('nonce') || '');
       return proof ? sendJson(res, 200, { proof }) : sendJson(res, 404, { ok: false, error: 'not found' });
@@ -444,6 +528,9 @@ server.listen(PORT, HOST, () => {
     for (const ip of lanAddresses()) console.log(`home network (not encrypted): http://${ip}:${PORT}`);
   }
   host.start();
+  // Expired trash goes even if nobody opens the app.
+  loadTrash();
+  setInterval(loadTrash, 60 * 60 * 1000).unref();
 });
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

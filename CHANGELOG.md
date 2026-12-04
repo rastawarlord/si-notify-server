@@ -6,7 +6,8 @@
 - The server can run its own Cloudflare quick tunnel (`TUNNEL=quick`), checks it every minute, replaces a dead one, and keeps the computer awake.
 - `/api/messages` reports the computer and tunnel state.
 - Address finder, off by default: the current address, encrypted, posted to `ntfy.sh`. New `POST /api/finder`, `POST /api/tunnel/restart` and `GET /api/hello`.
-- `POST /api/messages/clear` deletes all messages.
+- `/api/messages` reports how many requests came through the tunnel in the last minute.
+- Trash: `POST /api/messages/clear` moves all messages, or only the `ids` given, to a trash kept 30 days. New `GET /api/trash`, `POST /api/trash/restore` and `POST /api/trash/delete`.
 - The request log leaves out successful health checks.
 - `npm test`: 31 tests for the server, helper scripts and sender (`sender/test_server.py`, `sender/test_sender.py`).
 - 5 wrong pairing codes from one address block it for 5 hours. `npm run unlock` lifts all blocks.

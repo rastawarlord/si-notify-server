@@ -36,6 +36,7 @@ module.exports = function createHost({ port, dataDir, env = process.env }) {
   let stopping = false;
   let keepsAwake = false;
   let published = 0;
+  let recent = [];  // When requests came through the tunnel.
   const helpers = [];
 
   const log = (text) => console.log(`${new Date().toISOString()} ${text}`);
@@ -204,6 +205,14 @@ module.exports = function createHost({ port, dataDir, env = process.env }) {
     helpers.push(helper);
   }
 
+  const lastMinute = () => (recent = recent.filter((at) => at > Date.now() - MINUTE));
+
+  // A request that reached us through the tunnel. The server's own health checks aren't counted.
+  function countRequest() {
+    lastMinute().push(Date.now());
+    if (recent.length > 1000) recent.shift();
+  }
+
   function start() {
     keepAwake();
     if (mode === 'quick') startTunnel();
@@ -221,6 +230,7 @@ module.exports = function createHost({ port, dataDir, env = process.env }) {
   return {
     start,
     stop,
+    countRequest,
     hello,
     newAddress,
     setFinder,
@@ -229,7 +239,7 @@ module.exports = function createHost({ port, dataDir, env = process.env }) {
       name: os.hostname().replace(/\.local$/, ''),
       startedAt,
       keepsAwake,
-      tunnel: { ...tunnel },
+      tunnel: { ...tunnel, perMinute: lastMinute().length },
       finder: { enabled: loadFinder() !== null, available: mode !== 'none' },
     }),
   };
