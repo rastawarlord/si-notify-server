@@ -234,6 +234,7 @@
         pick.type = 'checkbox';
         pick.className = 'pick';
         pick.checked = selection.has(m.id);
+        pick.setAttribute('aria-label', m.title);
         const pickwrap = document.createElement('div');
         pickwrap.className = 'pickwrap';
         pickwrap.append(pick);
@@ -243,12 +244,19 @@
         const title = document.createElement('div');
         title.style.fontWeight = '600';
         title.textContent = m.title;
+        if (m.pinned) {
+          const mark = document.createElement('span');
+          mark.className = 'pinmark';
+          mark.textContent = ' \u{1F4CC}';
+          mark.setAttribute('aria-label', t('pin'));
+          title.append(mark);
+        }
         const body = document.createElement('div');
         body.style.whiteSpace = 'pre-wrap';
         body.textContent = m.body;
         const meta = document.createElement('div');
         meta.className = 'hint';
-        meta.textContent = fmtTime(m.createdAt) + (!plain && m.acked ? ' · ' + t('acknowledged') : '') + (tab === 'trash' ? ' · ' + t('daysLeft', daysLeft(m)) : '');
+        meta.textContent = (m.source ? m.source + ' · ' : '') + fmtTime(m.createdAt) + (!plain && m.acked ? ' · ' + t('acknowledged') : '') + (tab === 'trash' ? ' · ' + t('daysLeft', daysLeft(m)) : '');
         main.append(title, body, meta);
         if (!plain && !m.acked) {
           const b = document.createElement('button');
@@ -294,7 +302,7 @@
       loadMessages();
     }
 
-    // Action bar. Each action works on the selected messages, then leaves select mode and refreshes.
+    // Action bar. Each action works on the selected messages. Ack, clear, pin, archive and delete then leave select mode and refresh; Share and Copy keep select mode on.
     const toastEl = document.getElementById('toast');
     const toastText = document.getElementById('toastText');
     const toastUndo = document.getElementById('toastUndo');
