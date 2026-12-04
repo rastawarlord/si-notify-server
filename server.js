@@ -125,6 +125,13 @@ function addToTrash(messages) {
   saveTrash([...loadTrash(), ...messages.map((m) => ({ ...unfiled(m), deletedAt }))]);
 }
 
+// Messages are ordered by when they arrived, so no two get the same time, even within one millisecond.
+let lastCreated = 0;
+function createdNow() {
+  lastCreated = Math.max(Date.now(), lastCreated + 1);
+  return new Date(lastCreated).toISOString();
+}
+
 // Puts messages back in the inbox in time order, newest ones first in line when not all of them fit.
 // Returns what happened; the caller removes the returned messages from where they came from.
 function putBack(chosen) {
@@ -536,7 +543,7 @@ async function handleNotify(req, res) {
     id: crypto.randomUUID(),
     title: String(body.title || '').trim().slice(0, 120) || defaultTitle(),
     body: String(body.body || body.message || body.text || '').trim().slice(0, 1000),
-    createdAt: new Date().toISOString(),
+    createdAt: createdNow(),
     acked: false,
     secure,
     ...(source ? { source } : {}),

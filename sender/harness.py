@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,10 @@ def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+# For tests that run the bash helpers or the shell script that stands in for cloudflared.
+unix_only = unittest.skipIf(os.name == "nt", "needs a Unix shell")
 
 
 class ServerCase(unittest.TestCase):
@@ -113,6 +118,11 @@ class ServerCase(unittest.TestCase):
         status, _, body = self.request("/api/messages", headers={"x-pair-code": PAIR})
         self.assertEqual(status, 200, body)
         return json.loads(body)
+
+    def assertPrivate(self, path):
+        """Only the owner may read it. Windows has no such mode; there the user folder protects it."""
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600, path)
 
     def data_file(self, name):
         return os.path.join(self.dir, "data", name)

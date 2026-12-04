@@ -6,12 +6,12 @@ Run: npm test
 import datetime
 import json
 import os
+import shutil
 import socket
-import stat
 import subprocess
 import unittest
 
-from harness import PAIR, ROOT, TOKEN, ServerCase, free_port
+from harness import PAIR, ROOT, TOKEN, ServerCase, free_port, unix_only
 
 
 def lan_address():
@@ -184,7 +184,7 @@ class MessagesTest(ServerCase):
         self.notify(source="Bot")
         self.request("/api/messages", headers={"x-pair-code": "wrong"})
         for name in ("messages.json", "connections.json", "lockouts.json"):
-            self.assertEqual(stat.S_IMODE(os.stat(self.data_file(name)).st_mode), 0o600, name)
+            self.assertPrivate(self.data_file(name))
 
 
 class ConnectionsTest(ServerCase):
@@ -268,7 +268,7 @@ class LockoutFileTest(ServerCase):
         self.stop_server()
         self.start_server()
         self.assertEqual(self.guess(PAIR), 429)
-        subprocess.run(["npm", "run", "--silent", "unlock"], cwd=self.dir, env=self.env, check=True)
+        subprocess.run([shutil.which("npm"), "run", "--silent", "unlock"], cwd=self.dir, env=self.env, check=True)
         self.assertEqual(self.guess(PAIR), 200)
 
 
@@ -277,6 +277,7 @@ class ScriptsTest(ServerCase):
         return subprocess.run(["bash", os.path.join(ROOT, "scripts", name)] + list(args), capture_output=True,
                               text=True, timeout=30, env=dict(self.env, PORT=str(self.port)), check=False)
 
+    @unix_only
     def test_notify_and_status_helpers(self):
         result = self.script("status.sh", "Script", "working")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -290,7 +291,7 @@ class ScriptsTest(ServerCase):
 
     def test_setup_writes_a_private_file_once(self):
         home = os.path.join(self.dir, "fresh-home")
-        env = dict(self.env, HOME=home, NODE_PATH=os.path.join(ROOT, "node_modules"))
+        env = dict(self.env, HOME=home, USERPROFILE=home, NODE_PATH=os.path.join(ROOT, "node_modules"))
         run = lambda code: subprocess.run(["node", os.path.join(ROOT, "scripts", "setup.js")], input=code,
                                           capture_output=True, text=True, timeout=30, env=env, check=False)
         path = os.path.join(home, ".config", "secrets", "si-notify.json")
@@ -298,7 +299,7 @@ class ScriptsTest(ServerCase):
         self.assertFalse(os.path.exists(path))
         result = run("long-enough-code\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertPrivate(path)
         with open(path) as f:
             saved = json.load(f)
         self.assertNotIn(saved["notifyToken"], result.stdout)

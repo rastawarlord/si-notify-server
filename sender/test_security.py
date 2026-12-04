@@ -2,12 +2,11 @@
 
 import json
 import os
-import stat
 import subprocess
 import time
 import unittest
 
-from harness import PAIR, ROOT, TOKEN, ServerCase
+from harness import PAIR, ROOT, TOKEN, ServerCase, unix_only
 
 
 class Guessing(ServerCase):
@@ -57,7 +56,7 @@ class ManyAddressesTest(Guessing):
         self.code(PAIR, "203.0.113.1")
         self.code("nope", "203.0.113.2")
         for name in ("known.json", "guesses.json"):
-            self.assertEqual(stat.S_IMODE(os.stat(self.data_file(name)).st_mode), 0o600, name)
+            self.assertPrivate(self.data_file(name))
 
 
 class BrowserHeadersTest(ServerCase):
@@ -101,6 +100,7 @@ class SubscriptionLimitsTest(ServerCase):
         self.assertEqual((kept[0], kept[-1]), ("5", "24"))
 
 
+@unix_only
 class HelperScriptsTest(ServerCase):
     def test_the_token_never_appears_on_a_command_line(self):
         record = os.path.join(self.dir, "curl-seen")

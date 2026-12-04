@@ -7,7 +7,6 @@ The throwaway server comes from harness.py.
 import concurrent.futures
 import json
 import os
-import stat
 import sys
 import unittest
 import urllib.error
@@ -189,7 +188,7 @@ class SenderTest(ServerCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("not encrypted", result.stdout)
         self.assertNotIn("typed-token", result.stdout)
-        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertPrivate(path)
 
     def test_snippets(self):
         for tool in ("claude-code", "gemini-cli", "mcp"):

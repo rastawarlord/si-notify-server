@@ -2,6 +2,10 @@
 
 ## 2026-12-04
 
+Fixes:
+- Messages that arrive within the same millisecond keep their order, also after restoring from the archive or trash. Found by the tests on GitHub.
+- `npm run unlock` works on Windows. Tests that need a Unix shell are skipped there.
+
 Security (from a review of the code and tests against a throwaway server):
 - The caller address header is believed only behind the Cloudflare tunnel; elsewhere it let anyone dodge the lockout.
 - After 50 wrong pairing codes from all addresses together, only addresses that signed in before may try. New pairing codes need 8 characters.

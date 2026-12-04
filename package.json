@@ -9,7 +9,7 @@
     "start": "node server.js",
     "start:lan": "LAN=1 node server.js",
     "setup": "node scripts/setup.js",
-    "unlock": "rm -f data/lockouts.json data/guesses.json",
+    "unlock": "node -e \"for (const f of ['lockouts', 'guesses']) require('node:fs').rmSync('data/' + f + '.json', { force: true })\"",
     "test": "python3 -m unittest discover -s sender",
     "service:install": "node scripts/service.js install",
     "service:status": "node scripts/service.js status",

@@ -13,7 +13,7 @@ import time
 import unittest
 
 import fake_tunnel
-from harness import PAIR, ROOT, ServerCase
+from harness import PAIR, ROOT, ServerCase, unix_only
 
 NONCE = "abcdefgh-12345678"
 
@@ -77,6 +77,7 @@ class HostCase(ServerCase):
         return self.request("/api/tunnel/restart", {"pairCode": code})[0]
 
 
+@unix_only
 class TunnelTest(HostCase):
     def test_tunnel_comes_up_and_is_reported(self):
         self.serve()
@@ -148,6 +149,7 @@ class TunnelTest(HostCase):
         self.start_server()
 
 
+@unix_only
 class FinderTest(HostCase):
     def test_nothing_is_posted_until_it_is_turned_on(self):
         self.serve()
