@@ -38,6 +38,14 @@
     #toast.on { display: flex; }
     #toast span { flex: 1; }
     #toast button { width: auto; margin: 0; padding: 8px 12px; min-height: 44px; font-size: .95rem; background: #d97757; }
+    #tabs { display: flex; gap: 6px; margin: 24px 0 8px; }
+    #tabs button { flex: 1; margin: 0; min-height: 44px; padding: 8px 6px; font-size: .95rem; background: rgba(127,127,127,.25); color: inherit; }
+    #tabs button.on { background: #d97757; color: #fff; }
+    #confirm { display: none; position: fixed; inset: 0; z-index: 5; align-items: center; justify-content: center; padding: 24px; background: rgba(0,0,0,.5); }
+    #confirm.on { display: flex; }
+    #confirm .box { background: Canvas; color: CanvasText; border-radius: 14px; padding: 18px; max-width: 360px; width: 100%; }
+    #confirm .btns { display: flex; gap: 10px; }
+    #confirm .btns button { margin: 0; min-height: 44px; }
     #selbar button { width: auto; min-height: 44px; margin: 0; padding: 8px 14px; font-size: .95rem; }
   </style>
 </head>
@@ -52,19 +60,28 @@
 
   <div id="status" data-i18n="notSubscribed">Not subscribed yet.</div>
 
-  <h2 style="font-size:1.15rem;margin:24px 0 8px;" data-i18n="taskMessages">Task messages</h2>
+  <div id="tabs">
+    <button data-tab="messages" class="on" data-i18n="tabMessages">Messages</button>
+    <button data-tab="archive" data-i18n="tabArchive">Archive</button>
+    <button data-tab="trash" data-i18n="tabTrash">Trash</button>
+  </div>
+  <h2 style="font-size:1.15rem;margin:8px 0 8px;" data-i18n="taskMessages">Task messages</h2>
   <p class="hint" id="msgCount" data-i18n="nothingYet">Nothing yet.</p>
   <div id="selbar"><span id="selCount"></span><button id="selAll" data-i18n="selectAll">Select all</button><button id="selCancel" data-i18n="cancel" style="background:#555;">Cancel</button></div>
   <div id="messages"></div>
   <div id="actbar">
-    <button data-act="ack" data-i18n="acknowledge">Acknowledge</button>
-    <button data-act="clear" data-i18n="clear">Clear</button>
-    <button data-act="pin" id="pinBtn" data-i18n="pin">Pin</button>
-    <button data-act="archive" data-i18n="archive">Archive</button>
-    <button data-act="share" data-i18n="share">Share</button>
-    <button data-act="copy" data-i18n="copy">Copy</button>
-    <button data-act="delete" class="danger" data-i18n="delete">Delete</button>
+    <button data-act="restore" data-tabs="archive trash" data-i18n="restore">Restore</button>
+    <button data-act="archiveDelete" data-tabs="archive" class="danger" data-i18n="delete">Delete</button>
+    <button data-act="deleteForever" data-tabs="trash" class="danger" data-i18n="deleteForever">Delete forever</button>
+    <button data-act="ack" data-tabs="messages" data-i18n="acknowledge">Acknowledge</button>
+    <button data-act="clear" data-tabs="messages" data-i18n="clear">Clear</button>
+    <button data-act="pin" id="pinBtn" data-tabs="messages" data-i18n="pin">Pin</button>
+    <button data-act="archive" data-tabs="messages" data-i18n="archive">Archive</button>
+    <button data-act="share" data-tabs="messages" data-i18n="share">Share</button>
+    <button data-act="copy" data-tabs="messages" data-i18n="copy">Copy</button>
+    <button data-act="delete" data-tabs="messages" class="danger" data-i18n="delete">Delete</button>
   </div>
+  <div id="confirm"><div class="box"><p id="confirmText"></p><div class="btns"><button id="confirmNo" data-i18n="cancel" style="background:#555;">Cancel</button><button id="confirmYes" data-i18n="deleteForever" style="background:#b3402a;">Delete forever</button></div></div></div>
   <div id="toast"><span id="toastText"></span><button id="toastUndo" data-i18n="undo">Undo</button></div>
   <button id="ackAll" style="display:none;background:#555;" data-i18n="ackAll">Acknowledge all</button>
 
@@ -136,6 +153,8 @@
     // Selection: a Set of message ids. Select mode is on while the Set is not empty.
     const selection = new Set();
     let currentList = [];
+    let tab = 'messages';
+    let trashKeepDays = 30;
     let suppressClick = false;
     const selbar = document.getElementById('selbar');
     const selCount = document.getElementById('selCount');
@@ -181,6 +200,13 @@
       });
     }
 
+    // Whole days left in Trash: keepDays minus the whole days since the message was trashed, never below 0.
+    function daysLeft(m) {
+      const at = Date.parse(m.deletedAt || m.trashedAt);
+      const gone = Number.isFinite(at) ? Math.floor((Date.now() - at) / 86400000) : 0;
+      return Math.max(0, trashKeepDays - gone);
+    }
+
     function renderMessages(list) {
       currentList = list;
       const ids = new Set(list.map((m) => m.id));
@@ -188,13 +214,21 @@
       selbar.classList.toggle('on', selection.size > 0);
       actbar.classList.toggle('on', selection.size > 0);
       document.body.classList.toggle('selecting', selection.size > 0);
+      for (const b of actbar.querySelectorAll('button[data-act]')) b.style.display = b.dataset.tabs.split(' ').includes(tab) ? '' : 'none';
       const picked = list.filter((m) => selection.has(m.id));
       pinBtn.textContent = picked.length && picked.every((m) => m.pinned) ? t('unpin') : t('pin');
       selCount.textContent = t('selectedCount', selection.size);
       msgEl.textContent = '';
+      if (!list.length && tab !== 'messages') {
+        const empty = document.createElement('p');
+        empty.className = 'hint';
+        empty.textContent = t(tab === 'archive' ? 'emptyArchive' : 'emptyTrash');
+        msgEl.append(empty);
+      }
       for (const m of list) {
         const card = document.createElement('div');
-        card.className = 'row ' + (m.acked ? 'acked' : 'unread') + (selection.has(m.id) ? ' selected' : '');
+        const plain = tab !== 'messages';
+        card.className = 'row ' + (plain ? '' : m.acked ? 'acked' : 'unread') + (selection.has(m.id) ? ' selected' : '');
         card.dataset.id = m.id;
         const pick = document.createElement('input');
         pick.type = 'checkbox';
@@ -214,9 +248,9 @@
         body.textContent = m.body;
         const meta = document.createElement('div');
         meta.className = 'hint';
-        meta.textContent = fmtTime(m.createdAt) + (m.acked ? ' · ' + t('acknowledged') : '');
+        meta.textContent = fmtTime(m.createdAt) + (!plain && m.acked ? ' · ' + t('acknowledged') : '') + (tab === 'trash' ? ' · ' + t('daysLeft', daysLeft(m)) : '');
         main.append(title, body, meta);
-        if (!m.acked) {
+        if (!plain && !m.acked) {
           const b = document.createElement('button');
           b.textContent = t('ack');
           b.style.marginTop = '8px';
@@ -239,6 +273,7 @@
           if (res.status === 403) localStorage.removeItem('pairCode');
           return;
         }
+        if (tab !== 'messages') return; // the user switched tabs while this was loading
         renderMessages(body.messages);
         countEl.textContent = body.unacked ? t('waiting', body.unacked) : t('allAcked');
         ackAllBtn.style.display = body.unacked ? '' : 'none';
@@ -318,6 +353,7 @@
     }
 
     async function runAction(action) {
+      if (tab !== 'messages') return runOtherAction(action);
       const chosen = currentList.filter((m) => selection.has(m.id));
       if (!chosen.length) return;
       const ids = chosen.map((m) => m.id);
@@ -365,9 +401,74 @@
 
     for (const b of actbar.querySelectorAll('button[data-act]')) b.addEventListener('click', () => runAction(b.dataset.act));
 
+    // Archive and Trash lists. Same rows and selection as Messages, other buttons.
+    async function loadOther(name) {
+      const code = localStorage.getItem('pairCode');
+      if (!code) return;
+      try {
+        const res = await fetch('/api/' + name, { headers: { 'x-pair-code': code } });
+        const body = await res.json();
+        if (!res.ok || !body.ok || tab !== name) return;
+        if (body.keepDays) trashKeepDays = body.keepDays;
+        renderMessages(body.messages);
+      } catch {
+        showToast(t('actionFailed'));
+      }
+    }
+    function loadTab() { return tab === 'messages' ? loadMessages() : loadOther(tab); }
+
+    function showTab(name) {
+      tab = name;
+      selection.clear();
+      for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
+      const isMsg = name === 'messages';
+      countEl.style.display = isMsg ? '' : 'none';
+      if (!isMsg) ackAllBtn.style.display = 'none';
+      renderMessages([]);
+      loadTab();
+    }
+    for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
+
+    // In-page confirmation (not window.confirm). Nothing is sent until "Delete forever" is tapped.
+    function confirmDeleteForever(ids) {
+      if (!ids.length) return Promise.resolve(false);
+      const box = document.getElementById('confirm');
+      document.getElementById('confirmText').textContent = t('confirmDeleteForever', ids.length);
+      box.classList.add('on');
+      return new Promise((resolve) => {
+        const done = async (yes) => {
+          box.classList.remove('on');
+          document.getElementById('confirmYes').onclick = null;
+          document.getElementById('confirmNo').onclick = null;
+          if (yes) {
+            try { await post('/api/trash/delete', { ids }); } catch { showToast(t('actionFailed')); }
+            selection.clear();
+            loadTab();
+          }
+          resolve(yes);
+        };
+        document.getElementById('confirmYes').onclick = () => done(true);
+        document.getElementById('confirmNo').onclick = () => done(false);
+      });
+    }
+
+    async function runOtherAction(action) {
+      const ids = currentList.filter((m) => selection.has(m.id)).map((m) => m.id);
+      if (!ids.length) return;
+      if (action === 'deleteForever') return confirmDeleteForever(ids);
+      try {
+        if (action === 'restore') await post('/api/' + tab + '/restore', { ids });
+        else if (action === 'archiveDelete') await post('/api/archive/delete', { ids });
+      } catch {
+        showToast(t('actionFailed'));
+      }
+      selection.clear();
+      loadTab();
+    }
+
     ackAllBtn.addEventListener('click', () => ack([], true));
     loadMessages();
-    setInterval(() => { if (document.visibilityState === 'visible') loadMessages(); }, 20000);
+    setInterval(() => { if (document.visibilityState === 'visible') loadTab(); }, 20000);
   </script>
 </body>
 </html>
