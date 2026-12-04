@@ -27,9 +27,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          package-manager-cache: false
           node-version: 22
       - name: Workflows and the shell inside them (actionlint, ShellCheck)
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
@@ -59,8 +62,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/dependency-review-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5
         with:
           fail-on-severity: high
 
@@ -80,11 +85,14 @@ jobs:
           - { os: macos-latest, node: 22 }
           - { os: windows-latest, node: 22 }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          package-manager-cache: false
           node-version: ${{ matrix.node }}
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
       - run: npm ci
@@ -96,15 +104,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # git archive takes only committed files, so local data and secrets can never be included.
       - name: Package with a checksum
         run: |
           mkdir -p dist
           git archive --format=tar.gz --prefix=si-notify-server/ -o dist/si-notify-server.tar.gz HEAD
           (cd dist && sha256sum si-notify-server.tar.gz > si-notify-server.tar.gz.sha256)
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
+          package-manager-cache: false
           node-version: 22
       - name: The package installs and its tests pass
         run: |
@@ -113,7 +124,7 @@ jobs:
           cd unpacked/si-notify-server
           npm ci
           npm test
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: server-package
           path: dist/
@@ -128,7 +139,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: server-package
           path: dist

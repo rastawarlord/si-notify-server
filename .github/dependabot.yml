@@ -1,10 +1,13 @@
-# Weekly pull requests for newer pipeline actions and Node packages.
+# Keeps the pinned action commit SHAs current. Each update arrives as a pull request.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: npm
     directory: /
     schedule:
