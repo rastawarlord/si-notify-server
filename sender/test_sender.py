@@ -181,6 +181,7 @@ class SenderTest(ServerCase):
         self.assertEqual(self.sender("hook", "claude-code", stdin="garbage").stdout.strip(), "{}")
         self.assertEqual(self.sender("send", "x", SI_NOTIFY_URL="ftp://example.com").returncode, 1)
 
+    @unittest.skipIf(os.name == "nt", "Windows reads the hidden token from the console, which a test cannot type into")
     def test_setup_saves_a_private_file(self):
         result = self.sender("setup", stdin="http://192.168.1.5:8787\ntyped-token\nLaptop\n")
         path = os.path.join(self.home, ".config", "secrets", "si-notify-sender.json")
