@@ -2,6 +2,13 @@
 
 ## 2026-12-03
 
+- `npm run service:install`: starts the server by itself on macOS (LaunchAgent), Linux (systemd user service) and Windows (task). Linux and Windows are not yet tried on those systems.
+- The server can run its own Cloudflare quick tunnel (`TUNNEL=quick`), checks it every minute, replaces a dead one, and keeps the computer awake.
+- `/api/messages` reports the computer and tunnel state.
+- Address finder, off by default: the current address, encrypted, posted to `ntfy.sh`. New `POST /api/finder`, `POST /api/tunnel/restart` and `GET /api/hello`.
+- `POST /api/messages/clear` deletes all messages.
+- The request log leaves out successful health checks.
+- `npm test`: 31 tests for the server, helper scripts and sender (`sender/test_server.py`, `sender/test_sender.py`).
 - 5 wrong pairing codes from one address block it for 5 hours. `npm run unlock` lifts all blocks.
 - `sender/si_push.py`: connects AI assistants, agents and scripts (hooks for Claude Code and Gemini CLI, Codex `notify`, an MCP server, a command wrapper, a plain `send`), for macOS, Windows and Linux. With tests.
 - `/api/notify` and `/api/status` also accept `Authorization: Bearer`, web forms and plain text; `message` or `text` work for `body`.

@@ -1,92 +1,24 @@
 """End-to-end tests: sender/si_push.py against a throwaway copy of the server.
 
-Run: python3 -m unittest discover sender
-It uses a temporary HOME with made-up secrets, so the real secrets, messages and phones are not touched.
+Run: npm test
+The throwaway server comes from harness.py.
 """
 
 import concurrent.futures
 import json
 import os
-import shutil
-import socket
 import stat
-import subprocess
 import sys
-import tempfile
-import time
 import unittest
 import urllib.error
 import urllib.request
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SENDER = os.path.join(ROOT, "sender", "si_push.py")
-TOKEN, PAIR = "test-token", "test-pair-code"
+from harness import PAIR, TOKEN, ServerCase
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-class SenderTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.dir = tempfile.mkdtemp()
-        shutil.copy(os.path.join(ROOT, "server.js"), cls.dir)
-        os.symlink(os.path.join(ROOT, "node_modules"), os.path.join(cls.dir, "node_modules"))
-        cls.home = os.path.join(cls.dir, "home")
-        secrets = os.path.join(cls.home, ".config", "secrets")
-        os.makedirs(secrets)
-        keys = json.loads(subprocess.check_output(
-            ["node", "-e", "console.log(JSON.stringify(require('web-push').generateVAPIDKeys()))"], cwd=cls.dir))
-        with open(os.path.join(secrets, "super-intelligent-push.json"), "w") as f:
-            json.dump({"vapidPublic": keys["publicKey"], "vapidPrivate": keys["privateKey"],
-                       "vapidSubject": "mailto:test@example.com", "notifyToken": TOKEN, "pairCode": PAIR}, f)
-        port = free_port()
-        cls.url = "http://127.0.0.1:{}".format(port)
-        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("SI_PUSH_")}
-        cls.env.update(HOME=cls.home, USERPROFILE=cls.home, TMPDIR=cls.dir, SI_PUSH_URL=cls.url,
-                       SI_PUSH_COMPUTER="Test")
-        cls.server = subprocess.Popen(["node", "server.js"], cwd=cls.dir, stdout=subprocess.DEVNULL,
-                                      env=dict(cls.env, PORT=str(port), LAN="0"))
-        for _ in range(100):
-            try:
-                urllib.request.urlopen(cls.url + "/api/health", timeout=1)
-                return
-            except OSError:
-                time.sleep(0.1)
-        raise RuntimeError("server did not start")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.terminate()
-        cls.server.wait()
-        shutil.rmtree(cls.dir)
-
-    def setUp(self):
-        for name in os.listdir(self.dir):
-            if name.startswith("si-push-"):
-                os.remove(os.path.join(self.dir, name))
-        shutil.rmtree(os.path.join(self.dir, "data"), ignore_errors=True)
-
-    def sender(self, *args, stdin="", **env):
-        return subprocess.run([sys.executable, SENDER] + list(args), input=stdin, capture_output=True,
-                              text=True, timeout=30, env=dict(self.env, **env), start_new_session=True)
-
-    def inbox(self):
-        request = urllib.request.Request(self.url + "/api/messages", headers={"x-pair-code": PAIR})
-        with urllib.request.urlopen(request) as response:
-            return json.load(response)
-
+class SenderTest(ServerCase):
     def raw(self, path, data, headers):
-        request = urllib.request.Request(self.url + path, data=data.encode(), headers=headers)
-        try:
-            with urllib.request.urlopen(request) as response:
-                return response.status
-        except urllib.error.HTTPError as err:
-            err.close()
-            return err.code
+        return self.request(path, data, headers)[0]
 
     def event(self, tool, name, **fields):
         fields.update(hook_event_name=name, cwd="/work/demo", prompt="PRIVATE-PROMPT",

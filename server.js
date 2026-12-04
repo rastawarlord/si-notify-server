@@ -10,6 +10,7 @@ const os = require('node:os');
 const net = require('node:net');
 const crypto = require('node:crypto');
 const webpush = require('web-push');
+const createHost = require('./host');
 
 const SECRETS = path.join(os.homedir(), '.config', 'secrets', 'super-intelligent-push.json');
 const SUBS_FILE = path.join(__dirname, 'data', 'subscriptions.json');
@@ -20,6 +21,7 @@ const PORT = Number(process.env.PORT || 8787);
 const MAX_BODY = 64 * 1024;
 
 const cfg = loadConfig();
+const host = createHost({ port: PORT, dataDir: path.join(__dirname, 'data') });
 webpush.setVapidDetails(cfg.vapidSubject, cfg.vapidPublic, cfg.vapidPrivate);
 
 function loadConfig() {
@@ -298,7 +300,7 @@ function checkPairCode(req, res, code) {
 async function handleMessagesList(req, res) {
   if (!checkPairCode(req, res, req.headers['x-pair-code'])) return;
   const msgs = loadMsgs().slice().reverse();
-  sendJson(res, 200, { ok: true, unacked: unackedCount(msgs), messages: msgs, connections: loadConns() });
+  sendJson(res, 200, { ok: true, unacked: unackedCount(msgs), messages: msgs, connections: loadConns(), server: host.status() });
 }
 
 async function handleMessagesAck(req, res) {
@@ -372,10 +374,35 @@ async function handleStatus(req, res) {
   sendJson(res, 200, { ok: true });
 }
 
+// Removes every message. Connections stay.
+async function handleMessagesClear(req, res) {
+  const body = await readJson(req);
+  if (!checkPairCode(req, res, body.pairCode)) return;
+  saveMsgs([]);
+  sendJson(res, 200, { ok: true, unacked: 0 });
+}
+
+// Turns the finder on or off, or just reports it. The reply holds the finder's key, so it needs the code.
+async function handleFinder(req, res) {
+  const body = await readJson(req);
+  if (!checkPairCode(req, res, body.pairCode)) return;
+  if (typeof body.enabled !== 'boolean') return sendJson(res, 200, { ok: true, ...host.finderReply() });
+  sendJson(res, 200, { ok: true, ...(await host.setFinder(body.enabled)) });
+}
+
+async function handleNewAddress(req, res) {
+  const body = await readJson(req);
+  if (!checkPairCode(req, res, body.pairCode)) return;
+  const { status, error } = host.newAddress();
+  sendJson(res, status, error ? { ok: false, error } : { ok: true });
+}
+
 const server = http.createServer(async (req, res) => {
   // One line per request. Never headers, bodies or query strings: they can hold codes and tokens.
   res.on('finish', () => {
     const path = req.url.split('?')[0].slice(0, 80);
+    // The tunnel check asks this every minute; only trouble is worth a line.
+    if (path === '/api/health' && res.statusCode === 200) return;
     console.log(`${new Date().toISOString()} ${req.socket.remoteAddress} ${req.method} ${path} ${res.statusCode}`);
   });
   if (!isLocalPeer(req.socket.remoteAddress)) return sendJson(res, 403, { ok: false, error: 'local network only' });
@@ -390,6 +417,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/vapid-public-key') {
       return sendJson(res, 200, { key: cfg.vapidPublic });
     }
+    if (req.method === 'POST' && url.pathname === '/api/messages/clear') return await handleMessagesClear(req, res);
+    if (req.method === 'GET' && url.pathname === '/api/hello') {
+      const proof = host.hello(url.searchParams.get('nonce') || '');
+      return proof ? sendJson(res, 200, { proof }) : sendJson(res, 404, { ok: false, error: 'not found' });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/finder') return await handleFinder(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/tunnel/restart') return await handleNewAddress(req, res);
     if (req.method === 'POST' && url.pathname === '/api/subscribe') return await handleSubscribe(req, res);
     if (req.method === 'POST' && url.pathname === '/api/notify') return await handleNotify(req, res);
     if (req.method === 'POST' && url.pathname === '/api/status') return await handleStatus(req, res);
@@ -409,4 +443,12 @@ server.listen(PORT, HOST, () => {
   if (LAN) {
     for (const ip of lanAddresses()) console.log(`home network (not encrypted): http://${ip}:${PORT}`);
   }
+  host.start();
 });
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    host.stop();
+    process.exit(0);
+  });
+}

@@ -35,6 +35,55 @@ cloudflared tunnel --url http://127.0.0.1:8787
 
 Copy the `https://….trycloudflare.com` address it prints.
 
+## Start by itself
+
+```
+npm run service:install -- --lan   # leave out `-- --lan` for no home network access
+npm run service:status
+npm run service:uninstall
+```
+
+The server then starts when you sign in, starts again if it stops, runs its own Cloudflare quick tunnel and keeps the computer awake. Don't also run `npm start` or `cloudflared` by hand. Other options after `--`: `--no-tunnel`, `--public-url https://your.address` (an address you run yourself) and `--no-keep-awake`. Run `service:install` again to change options.
+
+| System | What is installed | Keeps awake | Log | Tried |
+|---|---|---|---|---|
+| macOS | LaunchAgent `local.si-push.server` | Yes (`caffeinate`; closing the lid still sleeps) | `~/Library/Logs/si-push-server.log` | Yes, including a restart after the server was killed. Not yet across a reboot |
+| Linux | systemd user service `si-push` (`loginctl enable-linger` to run when signed out) | Yes (`systemd-inhibit`) | `data/server.log` | Generated file only |
+| Windows | Task `SIPushServer`, at sign-in | No: set it in the power settings | `data/server.log` | Generated file only |
+
+A restart gives the quick tunnel a new address. Read it from the log, or turn on the address finder.
+
+## Tunnel health
+
+Every 60 seconds the server asks its own public address for `/api/health`. The app's Home screen shows the computer's name, whether it is being kept awake, and the tunnel's state and last check. A quick tunnel that exits is started again. One that fails 3 checks is replaced, but only while `https://one.one.one.one` still answers, so an internet outage doesn't throw the address away.
+
+## Address finder
+
+Off until you turn it on in the app (Settings > Address finder). Needs a tunnel or `--public-url`.
+
+- The server encrypts its current address (AES-256-GCM) and posts it to a topic with a long random name on `ntfy.sh`, a public message service run by someone else. It posts when the address changes and every 4 hours.
+- The key and topic are made by your server (`data/finder.json`, mode 600) and given to the app over your paired connection.
+- `ntfy.sh` can't read the address. It does see the topic name, when posts and lookups happen, and the IP addresses of your server and phone.
+- Before sending your pairing code to a found address, the app checks that the server there holds the same key (`GET /api/hello`). It never moves from `https` to `http`.
+- The app's **Get a new address** restarts a quick tunnel from the phone.
+- `FINDER_MAILBOX` points both at another ntfy-compatible server. Turning the finder off deletes the key.
+
+The finder only helps an app that learned the key while it could still reach the server. The iPhone web page can't use it.
+
+## Settings from the environment
+
+| Name | Meaning | Default |
+|---|---|---|
+| `LAN=1` | Also listen on the home network (plain http) | off |
+| `TUNNEL=quick` | Run and watch a Cloudflare quick tunnel | off |
+| `PUBLIC_URL` | An address you run yourself, to check and report | none |
+| `KEEP_AWAKE=1` | Keep the computer awake | off |
+| `CHECK_SECONDS` | Time between tunnel checks | 60 |
+| `CLOUDFLARED` | Path to `cloudflared` | found on `PATH` |
+| `FINDER_MAILBOX` | Message service for the finder | `https://ntfy.sh` |
+
+`service:install` sets the ones it needs.
+
 ## Home network access
 
 `npm run start:lan` (instead of `npm start`) also accepts devices on your home network at `http://<Mac address>:8787`. The startup log prints the address. Only private network addresses are accepted.
@@ -49,7 +98,7 @@ This traffic is **not encrypted**. Anyone who can watch your network can read th
 2. Tap Share, then Add to Home Screen. Open **SI Push** from the new icon.
 3. Enter your pairing code and tap **Enable notifications**. Allow notifications.
 
-Quick-tunnel addresses change when `cloudflared` restarts. If that happens, open the new address and pair again.
+Quick-tunnel addresses change when `cloudflared` restarts. For this web page, open the new address and pair again. The native app can follow it with the address finder.
 
 ## Send a notification
 
@@ -85,7 +134,7 @@ Hooks send: an alert when a turn finishes or fails, a green bubble while working
 
 There is no email, SMS or MQTT input. Anyone holding the notify token can send, from any computer. To revoke it, run `npm run setup` again and set up each computer again.
 
-Tests: `python3 -m unittest discover sender` (uses a temporary copy of the server and made-up secrets).
+Tests: `npm test` runs the server, helper script, sender, tunnel, finder and automatic-start tests against a temporary copy of the server with made-up secrets, a stand-in `cloudflared` and a local stand-in message service. The real server, secrets and phones are not touched. The app's tests are in the app repo (`python3 scripts/test.py`).
 
 ## Wrong pairing codes
 
@@ -107,6 +156,10 @@ scripts/status.sh "Build Bot" working     # status only, no notification
 ```
 
 Statuses: `ok` and `working` show green, `waiting` yellow, `error` red. The app fades a bubble and says Offline when the sender has been quiet too long (set in the app's Settings). Names are limited to 40 characters and the server keeps 50 connections.
+
+## Clearing messages
+
+The app's **Clear all** deletes every message on the server (`POST /api/messages/clear`, with the pairing code). It can't be undone. Connection bubbles stay.
 
 ## Rules
 

@@ -8,7 +8,11 @@
     "start": "node server.js",
     "start:lan": "LAN=1 node server.js",
     "setup": "node scripts/setup.js",
-    "unlock": "rm -f data/lockouts.json"
+    "unlock": "rm -f data/lockouts.json",
+    "test": "python3 -m unittest discover -s sender",
+    "service:install": "node scripts/service.js install",
+    "service:status": "node scripts/service.js status",
+    "service:uninstall": "node scripts/service.js uninstall"
   },
   "engines": {
     "node": ">=20"
