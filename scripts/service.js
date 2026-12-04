@@ -1,6 +1,6 @@
 // Starts the server by itself after a restart or login, and starts it again if it stops.
 //
-//   npm run service:install [-- --lan] [-- --no-tunnel] [-- --public-url https://your.address] [-- --utc-logs] [-- --lang en|zh]
+//   npm run service:install [-- --lan] [-- --no-tunnel] [-- --public-url https://your.address [--behind-cloudflare]] [-- --utc-logs] [-- --lang en|zh]
 //   npm run service:status
 //   npm run service:uninstall
 //
@@ -39,6 +39,8 @@ function settings() {
     if (!['en', 'zh'].includes(lang)) fail('--lang must be en or zh');
     env.SI_LANG = lang;
   }
+  // Only for a --public-url that is itself a Cloudflare tunnel, which names the real caller.
+  if (option('--behind-cloudflare')) env.TRUST_CLOUDFLARE = '1';
   if (option('--utc-logs')) env.LOG_UTC = '1';  // Otherwise the log uses the computer's time zone.
   const publicUrl = valueOf('--public-url');
   if (publicUrl) {
@@ -158,5 +160,5 @@ if (action === 'print') {
 } else if (action === 'status') {
   console.log(service.status());
 } else {
-  fail('usage: node scripts/service.js install|uninstall|status|print [--lan] [--no-tunnel] [--public-url URL] [--no-keep-awake] [--utc-logs] [--lang en|zh]');
+  fail('usage: node scripts/service.js install|uninstall|status|print [--lan] [--no-tunnel] [--public-url URL] [--behind-cloudflare] [--no-keep-awake] [--utc-logs] [--lang en|zh]');
 }

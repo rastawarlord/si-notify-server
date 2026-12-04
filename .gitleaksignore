@@ -1,0 +1,2 @@
+# False positive, checked 2026-12-04: a made-up Web Push key in a test. It is the text "0123456789abcdef".
+f2ef24dd6d9ad274514558613209e5cfd4563679:sender/test_server.py:generic-api-key:129

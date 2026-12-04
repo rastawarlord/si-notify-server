@@ -54,7 +54,10 @@ scripts/status.sh "构建机器人" working
 ## 安全
 
 - 不要打印或分享通知令牌和配对码。
-- 同一地址输错配对码 5 次会被封锁 5 小时；`npm run unlock` 解除。
+- 同一地址输错配对码 5 次会被封锁 5 小时；所有地址累计输错 50 次后，只有以前登录成功过的地址可以尝试。`npm run unlock` 解除。
+- `npm run setup` 要求配对码至少 8 个字符。
+- 网页推送只发往苹果、谷歌、Mozilla 和 Windows 的推送服务，最多保留 20 个订阅。
+- 自备的 `--public-url` 如果是 Cloudflare 隧道，请加 `--behind-cloudflare`。
 - 家庭网络访问不加密，只在你信任的网络中使用。
 
 完整说明（接口、限制、隧道、地址查找）见[英文版](README.md)。

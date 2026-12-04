@@ -133,8 +133,8 @@ def heartbeat(tool, status):
     user = str(os.getuid()) if hasattr(os, "getuid") else "user"
     stamp = os.path.join(tempfile.gettempdir(), "si-notify-{}-{}".format(user, name))
     try:
-        if time.time() - os.path.getmtime(stamp) < HEARTBEAT_SECONDS:
-            with open(stamp, encoding="utf-8") as f:
+        if time.time() - os.lstat(stamp).st_mtime < HEARTBEAT_SECONDS:
+            with open_stamp(stamp, os.O_RDONLY, "r") as f:
                 if f.read() == status:
                     return
     except OSError:
@@ -143,9 +143,14 @@ def heartbeat(tool, status):
     remember(stamp, status)
 
 
+def open_stamp(stamp, flags, mode):
+    # The temporary folder may be shared: a link another user planted there is refused, not followed.
+    return os.fdopen(os.open(stamp, flags | getattr(os, "O_NOFOLLOW", 0), 0o600), mode, encoding="utf-8")
+
+
 def remember(stamp, status):
     try:
-        with open(stamp, "w", encoding="utf-8") as f:
+        with open_stamp(stamp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, "w") as f:
             f.write(status)
     except OSError:
         pass

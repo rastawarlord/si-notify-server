@@ -14,7 +14,7 @@ ignore = [
 
 [lint.per-file-ignores]
 # Tests talk to throwaway local servers with made-up codes and file names.
-"**/test_*.py" = ["S105", "S108", "S310", "E731", "PLW2901"]
+"**/test_*.py" = ["S103", "S105", "S108", "S310", "E731", "PLW2901"]
 # Test helpers: they open their own local servers and make a stand-in program executable.
 "sender/harness.py" = ["S310"]
 "sender/fake_tunnel.py" = ["S103"]

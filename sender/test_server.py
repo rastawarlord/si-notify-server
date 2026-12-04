@@ -214,6 +214,10 @@ class ConnectionsTest(ServerCase):
 
 
 class SubscribeTest(ServerCase):
+    @classmethod
+    def start_server(cls, **extra):
+        super().start_server(PUSH_HOSTS="127.0.0.1", **extra)  # The pretend push service below.
+
     def subscription(self):
         # Port 1 refuses at once, so nothing leaves this machine.
         return {"endpoint": "https://127.0.0.1:1/push", "keys": {"p256dh": self.keys["publicKey"],

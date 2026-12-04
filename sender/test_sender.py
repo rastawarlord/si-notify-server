@@ -17,6 +17,10 @@ from harness import PAIR, TOKEN, ServerCase
 
 
 class SenderTest(ServerCase):
+    @classmethod
+    def start_server(cls, **extra):
+        super().start_server(TRUST_CLOUDFLARE="1", **extra)  # As behind the tunnel.
+
     def raw(self, path, data, headers):
         return self.request(path, data, headers)[0]
 

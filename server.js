@@ -348,28 +348,64 @@ function sendJson(res, status, obj) {
   res.end(body);
 }
 
+// Sent with every reply: no framing, no guessing of content types, no address passed on to other sites,
+// https remembered, and only this server's own scripts.
+function protectiveHeaders(res, inlineScripts = []) {
+  const scripts = ["'self'", ...inlineScripts.map((code) => `'sha256-${crypto.createHash('sha256').update(code).digest('base64')}'`)];
+  res.setHeader('content-security-policy', `default-src 'self'; script-src ${scripts.join(' ')}; style-src 'self' 'unsafe-inline'; `
+    + "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('x-content-type-options', 'nosniff');
+  res.setHeader('x-frame-options', 'DENY');
+  res.setHeader('referrer-policy', 'no-referrer');
+  // Browsers only act on this over https, so home network use over http is unaffected.
+  res.setHeader('strict-transport-security', 'max-age=31536000');
+}
+
 function serveFile(res, file, type) {
   fs.readFile(path.join(PUBLIC_DIR, file), (err, data) => {
     if (err) {
       res.writeHead(404);
       return res.end('not found');
     }
+    // The page's own script blocks are allowed by their fingerprints.
+    if (type.startsWith('text/html')) {
+      protectiveHeaders(res, [...data.toString('utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]));
+    }
     res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
     res.end(data);
   });
+}
+
+// Notifications are sent only to the push services browsers use, never to an address a caller invents.
+// PUSH_HOSTS adds others, separated by commas.
+const PUSH_SERVICES = ['web.push.apple.com', 'fcm.googleapis.com', '.push.services.mozilla.com', '.notify.windows.com',
+  ...String(process.env.PUSH_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)];
+const MAX_SUBS = 20;
+
+function isPushService(endpoint) {
+  let url;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  // A name starting with a dot allows the names under it.
+  return url.protocol === 'https:' && !url.username && !url.password
+    && PUSH_SERVICES.some((s) => (s.startsWith('.') ? url.hostname.endsWith(s) : url.hostname === s));
 }
 
 async function handleSubscribe(req, res) {
   const body = await readJson(req);
   if (!checkPairCode(req, res, body.pairCode)) return;
   const sub = body.subscription;
-  if (!sub || typeof sub.endpoint !== 'string' || !sub.endpoint.startsWith('https://') || !sub.keys) {
+  if (!sub || typeof sub.endpoint !== 'string' || !isPushService(sub.endpoint) || !sub.keys) {
     return sendJson(res, 400, { ok: false, error: 'invalid subscription' });
   }
   const subs = loadSubs().filter((s) => s.endpoint !== sub.endpoint);
   subs.push(sub);
-  saveSubs(subs);
-  sendJson(res, 200, { ok: true, subscriptions: subs.length });
+  const kept = subs.slice(-MAX_SUBS);
+  saveSubs(kept);
+  sendJson(res, 200, { ok: true, subscriptions: kept.length });
 }
 
 // Wrong pairing codes: after MAX_TRIES from one address, that address waits LOCK_MS, right code or not.
@@ -379,12 +415,34 @@ const MAX_TRIES = 5;
 const LOCK_MS = 5 * 60 * 60 * 1000;
 const MAX_LOCK_ENTRIES = 1000;
 
+// Guesses are also counted from all addresses together, so that having many addresses does not buy many
+// tries. After MAX_ALL_TRIES wrong codes within LOCK_MS, only addresses that have signed in before may try.
+const GUESSES_FILE = path.join(__dirname, 'data', 'guesses.json');
+const KNOWN_FILE = path.join(__dirname, 'data', 'known.json');
+const MAX_ALL_TRIES = 50;
+const MAX_KNOWN = 50;
+const loadGuesses = () => readData(GUESSES_FILE, []).filter((at) => Date.now() - at < LOCK_MS);
+const loadKnown = () => readData(KNOWN_FILE, []);
+
+function rememberCaller(key) {
+  const known = loadKnown();
+  if (known[known.length - 1] === key) return;
+  writeData(KNOWN_FILE, [...known.filter((k) => k !== key), key].slice(-MAX_KNOWN));
+}
+
+// The Cloudflare tunnel replaces cf-connecting-ip with the real caller, so the header can be believed
+// there. Any other proxy might pass on whatever a stranger wrote, so it is ignored unless you say that
+// yours is Cloudflare too (TRUST_CLOUDFLARE=1).
+const TRUST_CALLER_HEADER = process.env.TUNNEL === 'quick' || process.env.TRUST_CLOUDFLARE === '1';
+
 // Who is asking. The tunnel connects from this Mac and names the real caller in cf-connecting-ip;
 // that header is believed only on connections from this Mac. IPv6 callers are counted by /64 network.
 function clientKey(req) {
   let ip = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   const forwarded = String(req.headers['cf-connecting-ip'] || '');
-  if ((ip === '::1' || ip.startsWith('127.')) && net.isIP(forwarded)) ip = forwarded.replace(/^::ffff:/i, '');
+  if (TRUST_CALLER_HEADER && (ip === '::1' || ip.startsWith('127.')) && net.isIP(forwarded)) {
+    ip = forwarded.replace(/^::ffff:/i, '');
+  }
   if (!net.isIPv6(ip)) return ip;
   const [head, tail] = ip.toLowerCase().split('::').map((half) => half.split(':').filter(Boolean));
   const groups = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
@@ -424,7 +482,10 @@ function checkPairCode(req, res, code) {
   };
   if (entry && entry.fails >= MAX_TRIES) return wait(entry.last);
   if (!code) return refuse(403, 'wrong pairing code');
+  const guesses = loadGuesses();
+  if (guesses.length >= MAX_ALL_TRIES && !loadKnown().includes(key)) return wait(guesses[0]);
   if (safeEqual(code, cfg.pairCode)) {
+    rememberCaller(key);
     if (entry) {
       delete locks[key];
       saveLocks(locks);
@@ -434,6 +495,10 @@ function checkPairCode(req, res, code) {
   const fails = (entry ? entry.fails : 0) + 1;
   locks[key] = { fails, last: Date.now() };
   saveLocks(locks);
+  writeData(GUESSES_FILE, [...guesses, Date.now()].slice(-MAX_ALL_TRIES));
+  if (guesses.length + 1 === MAX_ALL_TRIES) {
+    console.log(`${logTime()} ${MAX_ALL_TRIES} wrong pairing codes in all; new addresses are paused`);
+  }
   if (fails < MAX_TRIES) return refuse(403, `wrong pairing code; ${MAX_TRIES - fails} tries left`);
   console.log(`${logTime()} ${key} blocked after ${MAX_TRIES} wrong pairing codes`);
   return wait(locks[key].last);
@@ -716,6 +781,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/api/health' && res.statusCode === 200) return;
     console.log(`${logTime()} ${req.socket.remoteAddress} ${req.method} ${path} ${res.statusCode}`);
   });
+  protectiveHeaders(res);
   res.acceptsGzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
   if (!isLocalPeer(req.socket.remoteAddress)) return sendJson(res, 403, { ok: false, error: 'local network only' });
   if (cameThroughTunnel(req) && !req.url.startsWith('/api/health')) host.countRequest();

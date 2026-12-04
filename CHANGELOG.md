@@ -2,6 +2,15 @@
 
 ## 2026-12-04
 
+Security (from a review of the code and tests against a throwaway server):
+- The caller address header is believed only behind the Cloudflare tunnel; elsewhere it let anyone dodge the lockout.
+- After 50 wrong pairing codes from all addresses together, only addresses that signed in before may try. New pairing codes need 8 characters.
+- `notify.sh` and `status.sh` no longer put the token on the command line.
+- Protective browser headers, including a content security policy.
+- Push subscriptions only to known push services, at most 20.
+- The sender's temporary status file no longer follows links.
+- Secret scanning, push protection, dependency alerts, private vulnerability reporting and a protected `main` on GitHub.
+
 - Pins: at most 50, kept out of the inbox limit and left by Clear all.
 - Archive, kept until deleted (at most 5000): `/api/messages/archive` and `/api/archive...`.
 - Muted senders and quiet hours (`/api/mute`, `/api/quiet`). Silenced messages still arrive; errors still push during quiet hours.

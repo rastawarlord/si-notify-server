@@ -23,10 +23,10 @@ async function main() {
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const ask = (q) => new Promise((resolve) => rl.question(q, resolve));
-  const pairCode = (await ask('Choose a pairing code (6+ characters, you will type it on your iPhone): ')).trim();
+  const pairCode = (await ask('Choose a pairing code (8+ characters, you will type it on your iPhone): ')).trim();
   rl.close();
-  if (pairCode.length < 6) {
-    console.error('Pairing code must be at least 6 characters. Nothing written.');
+  if (pairCode.length < 8) {
+    console.error('Pairing code must be at least 8 characters. Nothing written.');
     process.exit(1);
   }
 

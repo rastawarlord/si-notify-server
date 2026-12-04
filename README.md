@@ -91,6 +91,8 @@ The finder only helps an app that learned the key while it could still reach the
 | `CLOUDFLARED` | Path to `cloudflared` | found on `PATH` |
 | `FINDER_MAILBOX` | Message service for the finder | `https://ntfy.sh` |
 | `PORT` | Port to listen on | 8787 |
+| `TRUST_CLOUDFLARE=1` | Your own `PUBLIC_URL` is a Cloudflare tunnel, so count callers by the address it names (`service:install -- --behind-cloudflare`) | off; always on with `TUNNEL=quick` |
+| `PUSH_HOSTS` | Extra push services, comma separated | only Apple, Google, Mozilla and Windows |
 | `SI_LANG=zh` or `en` | Language of the server's own words | the computer's locale |
 | `LOG_UTC=1` | Write log times in UTC | off: the computer's time zone |
 
@@ -167,7 +169,11 @@ After 5 wrong pairing codes from one address, the server refuses that address fo
 npm run unlock
 ```
 
-This slows guessing from one place. Someone with many addresses gets 5 tries from each, so use a long pairing code. Senders use the notify token and are not affected.
+Guesses are also counted from all addresses together: after 50 wrong codes within 5 hours, only addresses that have signed in before may try until the oldest guesses are 5 hours old. `npm run unlock` lifts this too.
+
+Through a Cloudflare tunnel each caller is counted separately. Behind any other proxy, everyone it forwards shares one count, because a stranger could write any address into the request.
+
+`npm run setup` asks for a pairing code of at least 8 characters; use a long one. Senders use the notify token and are not affected.
 
 ## Connection bubbles
 
@@ -227,6 +233,7 @@ Trashed messages are kept 30 days, then deleted for good. The trash holds at mos
 | Archive / trash | 5000 each; trash for 30 days |
 | Title / body / sender name | 120 / 1000 / 40 characters; a push carries the first 300 of the body |
 | Connections / muted senders | 50 / 100 |
+| Web push subscriptions | The newest 20, only to known push services |
 
 ## Rules
 
