@@ -23,12 +23,13 @@
     .row.unread { border-left: 4px solid #d97757; }
     .row.acked { opacity: .55; }
     .row.selected { outline: 2px solid #d97757; }
-    .row .pick { width: 22px; height: 22px; flex: none; margin: 2px 0 0; padding: 0; }
+    .row .pickwrap { width: 44px; height: 44px; flex: none; margin: -11px 0 -11px -11px; display: flex; align-items: center; justify-content: center; }
+    .row .pick { width: 22px; height: 22px; margin: 0; padding: 0; pointer-events: none; }
     .row .main { flex: 1; min-width: 0; }
     #selbar { display: none; position: sticky; top: 0; z-index: 2; align-items: center; gap: 8px; padding: 8px 0; background: Canvas; }
     #selbar.on { display: flex; }
     #selbar span { flex: 1; font-weight: 600; }
-    #selbar button { width: auto; margin: 0; padding: 8px 14px; font-size: .95rem; }
+    #selbar button { width: auto; min-height: 44px; margin: 0; padding: 8px 14px; font-size: .95rem; }
   </style>
 </head>
 <body>
@@ -138,6 +139,7 @@
       card.addEventListener('pointerdown', (e) => {
         if (e.target.closest('button')) return;
         x = e.clientX; y = e.clientY;
+        suppressClick = false; // a new press starts clean, even if the last long-press's click never arrived
         stop();
         timer = setTimeout(() => {
           timer = null;
@@ -173,7 +175,10 @@
         pick.type = 'checkbox';
         pick.className = 'pick';
         pick.checked = selection.has(m.id);
-        pick.addEventListener('click', (e) => { e.stopPropagation(); toggleSelect(m.id); });
+        const pickwrap = document.createElement('div');
+        pickwrap.className = 'pickwrap';
+        pickwrap.append(pick);
+        pickwrap.addEventListener('click', (e) => { e.stopPropagation(); toggleSelect(m.id); });
         const main = document.createElement('div');
         main.className = 'main';
         const title = document.createElement('div');
@@ -193,7 +198,7 @@
           b.addEventListener('click', () => ack([m.id]));
           main.append(b);
         }
-        card.append(pick, main);
+        card.append(pickwrap, main);
         attachPress(card, m.id);
         msgEl.append(card);
       }
