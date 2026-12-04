@@ -1,0 +1,36 @@
+# health.yml
+# Minimal repository health check, run on manual trigger and on pushes to main.
+# It reports the last commit, scans the tree for token formats, and lists the tracked file count.
+
+name: Repo health
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    name: Health check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Last commit and file count
+        run: |
+          echo "Last commit: $(git log -1 --format='%h %s (%ci)')"
+          echo "Tracked files: $(git ls-files | wc -l)"
+
+      - name: Scan for token formats
+        run: |
+          PAT='ghp_[A-Za-z0-9]{36}|gho_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{32,}'
+          if grep -rEn --exclude-dir=.git -e "$PAT" . ; then
+            echo "::error::Possible secret found in the working tree"
+            exit 1
+          fi
+          echo "OK: no token formats found"
