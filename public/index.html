@@ -18,6 +18,17 @@
     button:disabled { opacity: .5; }
     #status { margin-top: 16px; padding: 12px; border-radius: 10px; background: rgba(127,127,127,.12); white-space: pre-wrap; }
     .hint { font-size: .92rem; opacity: .8; }
+    .row { display: flex; gap: 10px; align-items: flex-start; padding: 12px; margin-bottom: 10px; border-radius: 10px;
+      background: rgba(127,127,127,.12); -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+    .row.unread { border-left: 4px solid #d97757; }
+    .row.acked { opacity: .55; }
+    .row.selected { outline: 2px solid #d97757; }
+    .row .pick { width: 22px; height: 22px; flex: none; margin: 2px 0 0; padding: 0; }
+    .row .main { flex: 1; min-width: 0; }
+    #selbar { display: none; position: sticky; top: 0; z-index: 2; align-items: center; gap: 8px; padding: 8px 0; background: Canvas; }
+    #selbar.on { display: flex; }
+    #selbar span { flex: 1; font-weight: 600; }
+    #selbar button { width: auto; margin: 0; padding: 8px 14px; font-size: .95rem; }
   </style>
 </head>
 <body>
@@ -33,6 +44,7 @@
 
   <h2 style="font-size:1.15rem;margin:24px 0 8px;" data-i18n="taskMessages">Task messages</h2>
   <p class="hint" id="msgCount" data-i18n="nothingYet">Nothing yet.</p>
+  <div id="selbar"><span id="selCount"></span><button id="selAll" data-i18n="selectAll">Select all</button><button id="selCancel" data-i18n="cancel" style="background:#555;">Cancel</button></div>
   <div id="messages"></div>
   <button id="ackAll" style="display:none;background:#555;" data-i18n="ackAll">Acknowledge all</button>
 
@@ -101,12 +113,69 @@
       return new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
     }
 
+    // Selection: a Set of message ids. Select mode is on while the Set is not empty.
+    const selection = new Set();
+    let currentList = [];
+    let suppressClick = false;
+    const selbar = document.getElementById('selbar');
+    const selCount = document.getElementById('selCount');
+
+    function enterSelect(id) { selection.add(id); renderMessages(currentList); }
+    function toggleSelect(id) {
+      if (selection.has(id)) selection.delete(id); else selection.add(id);
+      renderMessages(currentList);
+    }
+    // Uses the full list from the server, not only the rows drawn.
+    function selectAll() { for (const m of currentList) selection.add(m.id); renderMessages(currentList); }
+    function clearSelection() { selection.clear(); renderMessages(currentList); }
+
+    document.getElementById('selAll').addEventListener('click', selectAll);
+    document.getElementById('selCancel').addEventListener('click', clearSelection);
+
+    function attachPress(card, id) {
+      let timer = null, x = 0, y = 0;
+      const stop = () => { clearTimeout(timer); timer = null; };
+      card.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button')) return;
+        x = e.clientX; y = e.clientY;
+        stop();
+        timer = setTimeout(() => {
+          timer = null;
+          suppressClick = true;
+          if (selection.size) toggleSelect(id); else enterSelect(id);
+        }, 500);
+      });
+      card.addEventListener('pointermove', (e) => {
+        if (timer && Math.hypot(e.clientX - x, e.clientY - y) > 10) stop();
+      });
+      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) card.addEventListener(ev, stop);
+      card.addEventListener('contextmenu', (e) => e.preventDefault());
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        if (suppressClick) { suppressClick = false; return; }
+        // Tap toggles while selecting. When not selecting the row already shows the full message, so there is nothing more to open yet.
+        if (selection.size) toggleSelect(id);
+      });
+    }
+
     function renderMessages(list) {
+      currentList = list;
+      const ids = new Set(list.map((m) => m.id));
+      for (const id of [...selection]) if (!ids.has(id)) selection.delete(id);
+      selbar.classList.toggle('on', selection.size > 0);
+      selCount.textContent = t('selectedCount', selection.size);
       msgEl.textContent = '';
       for (const m of list) {
         const card = document.createElement('div');
-        card.style.cssText = 'padding:12px;margin-bottom:10px;border-radius:10px;background:rgba(127,127,127,.12);' +
-          (m.acked ? 'opacity:.55;' : 'border-left:4px solid #d97757;');
+        card.className = 'row ' + (m.acked ? 'acked' : 'unread') + (selection.has(m.id) ? ' selected' : '');
+        card.dataset.id = m.id;
+        const pick = document.createElement('input');
+        pick.type = 'checkbox';
+        pick.className = 'pick';
+        pick.checked = selection.has(m.id);
+        pick.addEventListener('click', (e) => { e.stopPropagation(); toggleSelect(m.id); });
+        const main = document.createElement('div');
+        main.className = 'main';
         const title = document.createElement('div');
         title.style.fontWeight = '600';
         title.textContent = m.title;
@@ -116,14 +185,16 @@
         const meta = document.createElement('div');
         meta.className = 'hint';
         meta.textContent = fmtTime(m.createdAt) + (m.acked ? ' · ' + t('acknowledged') : '');
-        card.append(title, body, meta);
+        main.append(title, body, meta);
         if (!m.acked) {
           const b = document.createElement('button');
           b.textContent = t('ack');
           b.style.marginTop = '8px';
           b.addEventListener('click', () => ack([m.id]));
-          card.append(b);
+          main.append(b);
         }
+        card.append(pick, main);
+        attachPress(card, m.id);
         msgEl.append(card);
       }
     }
