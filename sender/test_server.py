@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import subprocess
+import time
 import unittest
 
 from harness import PAIR, ROOT, TOKEN, ServerCase, free_port, unix_only
@@ -251,8 +252,14 @@ class BadInputTest(ServerCase):
         self.notify(title="SECRET-TITLE", body="SECRET-BODY")
         self.request("/api/messages?code=SECRET-QUERY", headers={"x-pair-code": "SECRET-GUESS"})
         self.inbox()
-        with open(self.log) as f:
-            log = f.read()
+        # A line is written after its answer has been sent, so it can arrive a moment after the answer.
+        deadline = time.time() + 5
+        while True:
+            with open(self.log) as f:
+                log = f.read()
+            if "GET /api/messages 200" in log or time.time() > deadline:
+                break
+            time.sleep(0.05)
         self.assertIn("GET /api/messages 200", log)
         self.assertIn("POST /api/notify 200", log)
         for secret in ("SECRET", TOKEN, PAIR):

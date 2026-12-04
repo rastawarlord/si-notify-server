@@ -5,6 +5,7 @@
 Fixes:
 - The message list no longer reads the whole archive and trash each time the app asks for it.
 - Updated `web-push` to 4.0.0 (needs Node 20.19 or newer) and the last GitHub checkout step to v7.
+- A server test no longer reads the log before its last line is written. Found by the tests on GitHub (Node 20).
 - Messages that arrive within the same millisecond keep their order, also after restoring from the archive or trash. Found by the tests on GitHub.
 - `npm run unlock` works on Windows. Tests that need a Unix shell are skipped there.
 
