@@ -75,20 +75,34 @@ class WordsTest(unittest.TestCase):
         for name in re.findall(r"data-i18n(?:-html|-placeholder)?=\"(\w+)\"", page) + re.findall(r"\bt\('(\w+)'", page):
             self.assertIn(name, english)
 
+    # Every label the action bar uses must exist in English and Simplified Chinese, so no button is blank in either.
     def test_the_message_action_labels_exist_in_both_languages(self):
+        # Fake the two browser globals that words.js reads, so it can run in node.
         code = ("global.navigator={language:'en'};global.document={documentElement:{},querySelectorAll:()=>[]};"
+                # Run words.js in node and print its WORDS table as JSON.
                 "const fs=require('fs');eval(fs.readFileSync('public/words.js','utf8')+';console.log(JSON.stringify(WORDS))')")
+        # Run that node script from the repo root and parse the JSON it prints.
         words = json.loads(subprocess.check_output(["node", "-e", code], cwd=ROOT).decode("utf-8"))
+        # Labels that are plain text, with no number placeholder.
         plain = ["selectMode", "selectAll", "cancel", "archive", "clear", "acknowledge", "pin", "unpin", "share",
+                 # (continued) the rest of the plain-label list.
                  "copy", "delete", "restore", "deleteForever", "undo", "tabMessages", "tabArchive", "tabTrash",
                  "emptyArchive", "emptyTrash"]
+        # Labels that contain a {0} number placeholder.
         with_number = ["selectedCount", "confirmDeleteForever", "movedToTrash", "copied", "notAcked", "daysLeft"]
+        # Check English and Simplified Chinese in turn.
         for language in ("en", "zh-Hans"):
+            # Every label must exist in this language.
             for name in plain + with_number:
+                # Fail with the language and label name if one is missing.
                 self.assertIn(name, words[language], (language, name))
+            # Plain labels must not contain a leftover placeholder.
             for name in plain:
+                # Fail if a plain label still has {0}.
                 self.assertNotIn("{0}", words[language][name], (language, name))
+            # Numbered labels must contain exactly one {0}.
             for name in with_number:
+                # Fail unless the label has exactly one {0}.
                 self.assertEqual(words[language][name].count("{0}"), 1, (language, name))
 
 
