@@ -148,329 +148,613 @@
     const ackAllBtn = document.getElementById('ackAll');
 
     // The time format lives in messageText.js, so the list and the shared text cannot drift apart.
+    // fmtTime shows one stored ISO time in the list. It delegates to the shared formatTime function.
     function fmtTime(iso) { return formatTime(iso); }
 
-    // Selection: a Set of message ids. Select mode is on while the Set is not empty.
+    // Selection state. Plain variables, so every function below reads and changes the same values.
+    // selection holds the ids of the chosen messages. Select mode is on while this Set is not empty.
     const selection = new Set();
+    // currentList holds the rows drawn right now: the server's list for the open tab.
     let currentList = [];
+    // tab is the open tab: 'messages', 'archive' or 'trash'.
     let tab = 'messages';
+    // trashKeepDays is how many days a trashed message is kept. The server sends the real value.
     let trashKeepDays = 30;
+    // suppressClick is true right after a long-press, so the click that ends that press is ignored.
     let suppressClick = false;
+    // The top bar that appears while selecting.
     const selbar = document.getElementById('selbar');
+    // The "N selected" text in the top bar.
     const selCount = document.getElementById('selCount');
+    // The bottom action bar with the action buttons.
     const actbar = document.getElementById('actbar');
+    // The Pin/Unpin button. Its label changes with the picked rows.
     const pinBtn = document.getElementById('pinBtn');
 
+    // Starts select mode with one message chosen. Used by a long-press when nothing is selected yet.
+    // Adds the id to the selection, then redraws so the top bar and the action bar appear.
     function enterSelect(id) { selection.add(id); renderMessages(currentList); }
+    // Toggles one message in the selection and redraws. Used by taps and checkboxes while selecting.
     function toggleSelect(id) {
+      // If the id is already chosen, remove it; otherwise add it.
       if (selection.has(id)) selection.delete(id); else selection.add(id);
+      // Redraw so the count, the Pin/Unpin label and the row highlight all match the new selection.
       renderMessages(currentList);
     }
-    // Uses the full list from the server, not only the rows drawn.
+    // Chooses every message in the full list the server sent, not only the rows on screen.
+    // There is no hidden filter, so Select all never acts on a message the user did not see.
     function selectAll() { for (const m of currentList) selection.add(m.id); renderMessages(currentList); }
+    // Empties the selection and leaves select mode. Bound to the Cancel button in the top bar.
     function clearSelection() { selection.clear(); renderMessages(currentList); }
 
+    // Wires the Select all button to selectAll.
     document.getElementById('selAll').addEventListener('click', selectAll);
+    // Wires the Cancel button to clearSelection.
     document.getElementById('selCancel').addEventListener('click', clearSelection);
 
+    // Wires one row's pointer and click handling.
+    // A press held for 500 ms starts selection, or toggles the row when selection is already on.
+    // Moving more than 10 px cancels the hold, so scrolling never selects by accident.
+    // A click that follows a long-press is swallowed through suppressClick, so the row does not toggle twice.
+    // Buttons inside the row (such as Acknowledge) are left alone.
     function attachPress(card, id) {
+      // timer holds the pending long-press timeout; x and y hold where the press began.
       let timer = null, x = 0, y = 0;
+      // stop cancels a pending long-press, for example when the finger lifts or moves away.
       const stop = () => { clearTimeout(timer); timer = null; };
+      // A new press: remember where it started and clear any old suppression flag.
       card.addEventListener('pointerdown', (e) => {
+        // A press on a button inside the row is not a selection gesture; let the button handle it.
         if (e.target.closest('button')) return;
+        // Remember the press start position so pointermove can measure how far the finger moved.
         x = e.clientX; y = e.clientY;
-        suppressClick = false; // a new press starts clean, even if the last long-press's click never arrived
+        // A new press starts clean, even if the previous long-press's click never arrived.
+        suppressClick = false;
+        // Cancel any earlier hold before starting a new one.
         stop();
+        // After 500 ms of holding, this counts as a long-press.
         timer = setTimeout(() => {
+          // The timer has fired, so there is nothing left to cancel.
           timer = null;
+          // Mark that the click which ends this press must be ignored.
           suppressClick = true;
+          // If selection is already on, the long-press toggles this row; otherwise it starts selection.
           if (selection.size) toggleSelect(id); else enterSelect(id);
+        // End of the long-press timer: its callback above runs only if the press lasted 500 ms.
         }, 500);
       });
+      // If the finger moves more than 10 px from the start, it is a scroll, so cancel the hold.
       card.addEventListener('pointermove', (e) => {
+        // Only measure while a hold is still pending; the distance is straight-line pixels.
         if (timer && Math.hypot(e.clientX - x, e.clientY - y) > 10) stop();
       });
+      // Lifting the finger, cancelling the touch, or leaving the row all cancel a pending hold.
       for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) card.addEventListener(ev, stop);
+      // Blocks the right-click and long-press context menu on rows, so it does not hide the selection gesture.
       card.addEventListener('contextmenu', (e) => e.preventDefault());
+      // A normal tap (or the click after a long-press). Ignored when it comes from a button in the row.
       card.addEventListener('click', (e) => {
+        // A click on a button inside the row belongs to that button.
         if (e.target.closest('button')) return;
+        // The click that ends a long-press is swallowed here, so the row is not toggled again.
         if (suppressClick) { suppressClick = false; return; }
-        // Tap toggles while selecting. When not selecting the row already shows the full message, so there is nothing more to open yet.
+        // Tap toggles while selecting. When not selecting, the row already shows the full message,
+        // so a tap has nothing more to open yet.
         if (selection.size) toggleSelect(id);
       });
     }
 
     // Whole days left in Trash: keepDays minus the whole days since the message was trashed, never below 0.
     function daysLeft(m) {
+      // Use deletedAt (what the server writes), falling back to trashedAt for older data.
       const at = Date.parse(m.deletedAt || m.trashedAt);
+      // Whole days since trashing. NaN dates count as 0 days so the display never breaks.
       const gone = Number.isFinite(at) ? Math.floor((Date.now() - at) / 86400000) : 0;
+      // Never show a negative number of days.
       return Math.max(0, trashKeepDays - gone);
     }
 
+    // Draws the list for the current tab. Rebuilt from scratch on every call, so no stale rows remain.
+    // Steps: keep only selected ids that are still in the list; show or hide the top and action bars;
+    // show only the action buttons that belong to this tab; set Pin/Unpin from the picked rows;
+    // then build one row per message with a checkbox, the title (and a pin mark), the body, a meta line,
+    // and an Acknowledge button for unacknowledged inbox messages.
     function renderMessages(list) {
+      // Remember what is drawn now, so selectAll and other functions can read it.
       currentList = list;
+      // The set of ids that are still in this list.
       const ids = new Set(list.map((m) => m.id));
+      // Drop any selected id that is no longer shown (for example, after it was acknowledged away).
       for (const id of [...selection]) if (!ids.has(id)) selection.delete(id);
+      // Show the top bar only while something is selected.
       selbar.classList.toggle('on', selection.size > 0);
+      // Show the action bar only while something is selected.
       actbar.classList.toggle('on', selection.size > 0);
+      // A page-wide class lets the CSS add room for the bars while selecting.
       document.body.classList.toggle('selecting', selection.size > 0);
+      // Show only the action buttons whose data-tabs list includes the open tab.
       for (const b of actbar.querySelectorAll('button[data-act]')) b.style.display = b.dataset.tabs.split(' ').includes(tab) ? '' : 'none';
+      // The rows that are picked right now.
       const picked = list.filter((m) => selection.has(m.id));
+      // Show "Unpin" only when every picked row is already pinned; otherwise show "Pin".
       pinBtn.textContent = picked.length && picked.every((m) => m.pinned) ? t('unpin') : t('pin');
+      // The "N selected" text in the top bar.
       selCount.textContent = t('selectedCount', selection.size);
+      // Clear the list area before drawing it again.
       msgEl.textContent = '';
+      // An empty Archive or Trash shows a short hint instead of a blank area.
       if (!list.length && tab !== 'messages') {
+        // Create the hint paragraph.
         const empty = document.createElement('p');
+        // Use the hint style from the page.
         empty.className = 'hint';
+        // Pick the Archive or Trash empty-text label.
         empty.textContent = t(tab === 'archive' ? 'emptyArchive' : 'emptyTrash');
+        // Put the hint in the list area.
         msgEl.append(empty);
       }
+      // One loop iteration per message, in the order the server sent them.
       for (const m of list) {
+        // The row container for this message.
         const card = document.createElement('div');
+        // Archive and Trash rows are plain; Messages rows show unread or acknowledged styling.
         const plain = tab !== 'messages';
+        // Build the row's class list: base 'row', then acked/unread (inbox only), then selected.
         card.className = 'row ' + (plain ? '' : m.acked ? 'acked' : 'unread') + (selection.has(m.id) ? ' selected' : '');
+        // Store the id on the row so other code can find it later.
         card.dataset.id = m.id;
+        // The checkbox that shows and sets whether this row is chosen.
         const pick = document.createElement('input');
+        // It is a checkbox, not a text box.
         pick.type = 'checkbox';
+        // Style hook used by the page CSS.
         pick.className = 'pick';
+        // It is checked exactly when the row is in the selection.
         pick.checked = selection.has(m.id);
+        // Screen readers announce the checkbox by the message title.
         pick.setAttribute('aria-label', m.title);
+        // A wrapper that gives the checkbox a larger tap target (at least 44 px).
         const pickwrap = document.createElement('div');
+        // Style hook for the wrapper.
         pickwrap.className = 'pickwrap';
+        // Place the checkbox inside its wrapper.
         pickwrap.append(pick);
+        // Tapping the wrapper toggles the row. It stops the click from reaching the row handler twice.
         pickwrap.addEventListener('click', (e) => { e.stopPropagation(); toggleSelect(m.id); });
+        // The text area of the row (title, body, meta).
         const main = document.createElement('div');
+        // Style hook for the text area.
         main.className = 'main';
+        // The title line.
         const title = document.createElement('div');
+        // Bold title, set inline so it matches the existing design.
         title.style.fontWeight = '600';
+        // The message title (as plain text, never as HTML).
         title.textContent = m.title;
+        // Pinned messages get a pin mark after the title.
         if (m.pinned) {
+          // The small pin mark element.
           const mark = document.createElement('span');
+          // Style hook for the pin mark.
           mark.className = 'pinmark';
+          // The pin emoji (U+1F4CC).
           mark.textContent = ' \u{1F4CC}';
+          // Screen readers say the translated word "Pin" instead of reading the emoji name.
           mark.setAttribute('aria-label', t('pin'));
+          // Add the mark after the title text.
           title.append(mark);
         }
+        // The message body. pre-wrap keeps the line breaks the sender used.
         const body = document.createElement('div');
+        // Keep line breaks and spaces from the message.
         body.style.whiteSpace = 'pre-wrap';
+        // The body as plain text.
         body.textContent = m.body;
+        // The small line under the body: sender, time, and extra status.
         const meta = document.createElement('div');
+        // Style hook for the small grey text.
         meta.className = 'hint';
+        // Build the meta line: optional sender, the time, "acknowledged" for acked inbox rows,
+        // and "N days left" on the Trash tab.
         meta.textContent = (m.source ? m.source + ' · ' : '') + fmtTime(m.createdAt) + (!plain && m.acked ? ' · ' + t('acknowledged') : '') + (tab === 'trash' ? ' · ' + t('daysLeft', daysLeft(m)) : '');
+        // Put the title, body and meta into the text area.
         main.append(title, body, meta);
+        // Only unacknowledged inbox messages get an Acknowledge button.
         if (!plain && !m.acked) {
+          // The Acknowledge button.
           const b = document.createElement('button');
+          // Its label, in the current language.
           b.textContent = t('ack');
+          // Space between the text and the button.
           b.style.marginTop = '8px';
+          // Clicking it acknowledges just this one message.
           b.addEventListener('click', () => ack([m.id]));
+          // Add the button under the meta line.
           main.append(b);
         }
+        // Put the checkbox and the text area side by side in the row.
         card.append(pickwrap, main);
+        // Wire the long-press and tap handling for this row.
         attachPress(card, m.id);
+        // Add the finished row to the list area.
         msgEl.append(card);
       }
     }
 
+    // Fetches the inbox with the stored pair code and redraws it.
+    // A 403 means the code is wrong or was revoked, so the stored code is removed.
+    // If the user switched tabs while this was loading, the late result is ignored.
     async function loadMessages() {
+      // The pair code this browser stored when it was paired.
       const code = localStorage.getItem('pairCode');
+      // Without a pair code there is nothing to load.
       if (!code) return;
+      // Network and parse errors are caught below.
       try {
+        // Ask the server for the inbox, sending the pair code in a header.
         const res = await fetch('/api/messages', { headers: { 'x-pair-code': code } });
+        // Read the JSON body of the answer.
         const body = await res.json();
+        // Any non-OK answer or ok:false body is treated as a failure.
         if (!res.ok || !body.ok) {
+          // 403 means the pair code is wrong or revoked; forget it so the user is asked to pair again.
           if (res.status === 403) localStorage.removeItem('pairCode');
+          // The share sheet has the text now, so stop here.
           return;
         }
-        if (tab !== 'messages') return; // the user switched tabs while this was loading
+        // The user switched tabs while the request was in flight; this answer is out of date.
+        if (tab !== 'messages') return;
+        // Draw the messages.
         renderMessages(body.messages);
+        // Show "N waiting", or "All acknowledged" when nothing is unacked.
         countEl.textContent = body.unacked ? t('waiting', body.unacked) : t('allAcked');
+        // The Acknowledge-all button only makes sense when something is waiting.
         ackAllBtn.style.display = body.unacked ? '' : 'none';
+        // Clear the home-screen badge when nothing is waiting, if this browser supports the badge API.
         if ('clearAppBadge' in navigator && !body.unacked) navigator.clearAppBadge().catch(() => {});
+      // The request or the reading of its answer failed: fall through to the unreachable message.
       } catch {
+        // The server could not be reached: say so instead of showing stale numbers.
         countEl.textContent = t('unreachable');
       }
     }
 
+    // Acknowledges the given ids, or every message when all is true, then reloads the list.
+    // Used by the per-row Acknowledge button. Failures are not shown here; the next reload shows the truth.
     async function ack(ids, all = false) {
+      // The stored pair code. Without it, acknowledging is not allowed.
       const pairCode = localStorage.getItem('pairCode');
+      // Stop quietly when there is no pair code.
       if (!pairCode) return;
+      // Send the acknowledge request with the ids (or the all flag) and the pair code.
       await fetch('/api/messages/ack', {
+        // The route takes a POST.
         method: 'POST',
+        // The body is JSON.
         headers: { 'content-type': 'application/json' },
+        // The ids, the all flag and the pair code, as one JSON object.
         body: JSON.stringify({ pairCode, ids, all }),
       });
+      // Reload the list so the acknowledged row updates.
       loadMessages();
     }
 
     // Action bar. Each action works on the selected messages. Ack, clear, pin, archive and delete then leave select mode and refresh; Share and Copy keep select mode on.
+    // The toast element at the bottom of the screen.
     const toastEl = document.getElementById('toast');
+    // The text inside the toast.
     const toastText = document.getElementById('toastText');
+    // The Undo button inside the toast.
     const toastUndo = document.getElementById('toastUndo');
+    // The timer that hides the toast automatically.
     let toastTimer = null;
+    // The function the Undo button runs, or null when there is nothing to undo.
     let undoHandler = null;
 
+    // Shows a short message at the bottom of the screen.
+    // With an undo handler it stays for 5 seconds and shows an Undo button; otherwise 2.5 seconds.
+    // A new toast replaces the old one and restarts its timer.
     function showToast(text, undo) {
+      // Cancel the timer of the toast that is currently showing.
       clearTimeout(toastTimer);
+      // Put the new text in the toast.
       toastText.textContent = text;
+      // Remember the undo action for this toast (or nothing).
       undoHandler = undo || null;
+      // Show the Undo button only when there is an undo action.
       toastUndo.style.display = undo ? '' : 'none';
+      // Make the toast visible (the CSS class slides it in).
       toastEl.classList.add('on');
+      // Hide it again after 5 s with Undo, or 2.5 s without.
       toastTimer = setTimeout(hideToast, undo ? 5000 : 2500);
     }
+    // Hides the toast and forgets any pending undo, so a late tap cannot run an old undo action.
     function hideToast() { clearTimeout(toastTimer); undoHandler = null; toastEl.classList.remove('on'); }
+    // Tapping Undo: take the stored action, hide the toast, then run the action.
     toastUndo.addEventListener('click', () => { const run = undoHandler; hideToast(); if (run) run(); });
 
+    // Sends a POST with the pair code plus any extra fields as JSON.
+    // Throws when the HTTP status is not OK or the body says ok:false, so every caller can handle
+    // failures in one catch block. Returns the parsed body on success.
     async function post(path, extra) {
+      // The stored pair code.
       const pairCode = localStorage.getItem('pairCode');
+      // Refuse to send without a pair code.
       if (!pairCode) throw new Error('no pair code');
+      // Send the POST to the given route.
       const res = await fetch(path, {
+        // The route takes a POST.
         method: 'POST',
+        // The body is JSON.
         headers: { 'content-type': 'application/json' },
+        // The pair code plus the extra fields (ids, pinned, ...), as one JSON object.
         body: JSON.stringify({ pairCode, ...extra }),
       });
+      // Parse the answer body.
       const body = await res.json();
+      // Treat any failure as an error the caller must handle.
       if (!res.ok || !body.ok) throw new Error(body.error || 'failed');
+      // Success: give the parsed body back to the caller.
       return body;
     }
 
+    // Copies text to the clipboard.
+    // Uses the async Clipboard API when the browser allows it (secure context). Otherwise, for example on
+    // plain http over the LAN, it puts the text in a hidden textarea and uses execCommand('copy').
+    // Throws if both fail, so the caller can show an error.
     async function copyText(text) {
+      // Preferred path: the Clipboard API, when it exists.
       if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+      // Fallback: a hidden textarea that holds the text so it can be selected.
       const area = document.createElement('textarea'); // plain-http fallback
+      // Put the text into the textarea.
       area.value = text;
+      // The textarea must be in the page for selection to work.
       document.body.append(area);
+      // Select all of its text.
       area.select();
+      // Copy the selection with the older command; it returns true when it worked.
       const ok = document.execCommand('copy');
+      // Remove the temporary textarea again.
       area.remove();
+      // If the old command failed too, report an error to the caller.
       if (!ok) throw new Error('copy failed');
     }
 
+    // Copies the chosen messages in the shared text format, then confirms with a toast.
     async function copySelected(chosen) {
+      // Build the shared text from the chosen messages and copy it.
       await copyText(formatMessages(chosen));
+      // Tell the user how many messages were copied.
       showToast(t('copied', chosen.length));
     }
 
     // actOn('ack' | 'clear' | 'pin' | 'archive' | 'delete', ids): calls the route, then refreshes the list.
     async function actOn(action, ids) {
+      // Nothing to do without ids.
       if (!ids.length) return null;
+      // The answer body; stays null for an unknown action.
       let body = null;
+      // Acknowledge uses the ack route.
       if (action === 'ack') body = await post('/api/messages/ack', { ids });
+      // Clear and archive both move messages to the archive route.
       else if (action === 'clear' || action === 'archive') body = await post('/api/messages/archive', { ids });
+      // Delete uses the clear route, which moves messages to Trash.
       else if (action === 'delete') body = await post('/api/messages/clear', { ids });
+      // Refresh the inbox so the change shows.
       loadMessages();
+      // Give the answer back so the caller can read counts from it.
       return body;
     }
 
+    // Runs one action-bar button on the chosen rows. Archive, Delete and Restore act through the server by id.
+    // Share opens the native share sheet; if it is not there, it falls back to Copy. Cancelling the share sheet does nothing.
+    // Clear acknowledges-only: unacknowledged rows are skipped and a note says how many.
+    // Pin flips the pin, or pins the unpinned rows first when the selection is mixed.
+    // Archive and Delete leave select mode. Delete shows an Undo toast that restores from Trash.
+    // Other tabs are routed to runOtherAction.
     async function runAction(action) {
+      // Actions on the Archive and Trash tabs use their own code path.
       if (tab !== 'messages') return runOtherAction(action);
+      // The rows that are picked, in list order.
       const chosen = currentList.filter((m) => selection.has(m.id));
+      // Nothing picked: nothing to do.
       if (!chosen.length) return;
+      // Just the ids of the picked rows, for the server.
       const ids = chosen.map((m) => m.id);
+      // Any failure in the branches below lands in the catch at the end.
       try {
+        // Share: the native share sheet first, copy as the fallback.
         if (action === 'share') {
+          // The shared text for the chosen messages.
           const text = formatMessages(chosen);
+          // Use the share sheet when the browser has one.
           if (navigator.share) {
+            // A user who cancels the share sheet raises AbortError; that is not an error to show.
             try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
           }
+          // No share sheet (or it failed): copy instead.
           return await copySelected(chosen);
         }
+        // Copy: put the text on the clipboard.
         if (action === 'copy') return await copySelected(chosen);
+        // Clear: acknowledged rows go to Archive; the rest are skipped with a note.
         if (action === 'clear') {
+          // Only acknowledged rows can be cleared.
           const acked = chosen.filter((m) => m.acked);
+          // How many picked rows were skipped because they are not acknowledged.
           const skipped = chosen.length - acked.length;
+          // Send the acknowledged ones to the archive.
           if (acked.length) await actOn('clear', acked.map((m) => m.id));
+          // Leave select mode and redraw.
           selection.clear();
+          // Redraw the list with the now-empty selection.
           renderMessages(currentList);
+          // Explain how many were skipped.
           if (skipped) showToast(t('notAcked', skipped));
+          // The clear is finished; leave the action so the code below does not run.
           return;
         }
+        // Pin: flip the pin on the chosen rows.
         if (action === 'pin') {
+          // The rows that are not pinned yet.
           const unpinned = chosen.filter((m) => !m.pinned);
           // Mixed selection: pin the unpinned ones first. Otherwise flip to the opposite of the current state.
           const target = unpinned.length ? unpinned : chosen;
+          // Send the pin change; pinned is true when pinning, false when unpinning.
           const body = await post('/api/messages/pin', { ids: target.map((m) => m.id), pinned: unpinned.length > 0 });
+          // Leave select mode.
           selection.clear();
+          // Reload so the pin mark and the order update.
           loadMessages();
+          // The server refuses pins beyond its limit and says how many it did change.
           if (body.refused) showToast(t('pinLimit', body.changed));
+          // The pin is finished; leave the action so the code below does not run.
           return;
         }
+        // Archive, Delete (and any other single-route action) go through actOn, which picks the route.
         const body = await actOn(action, ids);
+        // Leave select mode and redraw.
         selection.clear();
+        // Redraw with the selection cleared, before the Undo toast is shown.
         renderMessages(currentList);
+        // After Delete, offer Undo; Undo restores the same ids from Trash.
         if (action === 'delete' && body) {
+          // The toast says how many moved, and its Undo button restores them.
           showToast(t('movedToTrash', ids.length), async () => {
+            // Restore the messages from Trash; if that fails, say so.
             try { await post('/api/trash/restore', { ids }); } catch { showToast(t('actionFailed')); }
+            // Reload the inbox so the restored messages show again.
             loadMessages();
           });
         }
+      // A failure in the action above, including the Delete step, is reported here with a toast.
       } catch {
+        // Any failure above: tell the user it did not work.
         showToast(t('actionFailed'));
       }
     }
 
+    // Every button in the action bar runs runAction with its data-act name.
     for (const b of actbar.querySelectorAll('button[data-act]')) b.addEventListener('click', () => runAction(b.dataset.act));
 
     // Archive and Trash lists. Same rows and selection as Messages, other buttons.
+    // Loads the Archive or Trash list by name, using the same row rendering as Messages.
+    // Stores keepDays from the server so Trash can show the days left. A response that arrives after
+    // the user switched tabs is ignored.
     async function loadOther(name) {
+      // The stored pair code.
       const code = localStorage.getItem('pairCode');
+      // Without a pair code there is nothing to load.
       if (!code) return;
+      // Network and parse errors are caught below.
       try {
+        // Ask for the archive or trash list.
         const res = await fetch('/api/' + name, { headers: { 'x-pair-code': code } });
+        // Read the answer.
         const body = await res.json();
+        // Ignore failures, and answers for a tab the user has already left.
         if (!res.ok || !body.ok || tab !== name) return;
+        // The server sends how many days trashed messages are kept; use it for the days-left text.
         if (body.keepDays) trashKeepDays = body.keepDays;
+        // Draw the list.
         renderMessages(body.messages);
+      // The list could not be read (network or bad answer): show the failure message instead.
       } catch {
+        // Could not load: tell the user.
         showToast(t('actionFailed'));
       }
     }
+    // Reloads whichever tab is currently open.
     function loadTab() { return tab === 'messages' ? loadMessages() : loadOther(tab); }
 
+    // Switches tabs: clears the selection (selection never carries across tabs), moves the highlight,
+    // hides the "waiting" count line outside Messages, and reloads that tab's list.
     function showTab(name) {
+      // Remember the new tab.
       tab = name;
+      // Selection never carries across tabs.
       selection.clear();
+      // Move the highlight to the tab button that was tapped.
       for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
+      // Only the Messages tab shows the waiting count.
       const isMsg = name === 'messages';
+      // Show or hide the count line for this tab.
       countEl.style.display = isMsg ? '' : 'none';
+      // The Acknowledge-all button belongs to Messages only.
       if (!isMsg) ackAllBtn.style.display = 'none';
+      // Clear the list while the new tab loads.
       renderMessages([]);
+      // Load the new tab's list.
       loadTab();
     }
+    // Each tab button switches to its own tab.
     for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
 
     // In-page confirmation (not window.confirm). Nothing is sent until "Delete forever" is tapped.
+    // Resolves true when the user confirms and the delete was sent, false when they cancel.
     function confirmDeleteForever(ids) {
+      // Nothing selected: nothing to confirm.
       if (!ids.length) return Promise.resolve(false);
+      // The confirmation box element.
       const box = document.getElementById('confirm');
+      // Show the count in the sentence, for example "Delete 3 messages forever?".
       document.getElementById('confirmText').textContent = t('confirmDeleteForever', ids.length);
+      // Show the box.
       box.classList.add('on');
+      // Wait for the user's answer.
       return new Promise((resolve) => {
+        // Handles either button: hide the box, clear the button handlers, and send the delete if confirmed.
         const done = async (yes) => {
+          // Hide the box again.
           box.classList.remove('on');
+          // Remove the old handlers so they cannot fire twice.
           document.getElementById('confirmYes').onclick = null;
+          // Clear the Cancel handler as well, so a later tap cannot run this confirmation again.
           document.getElementById('confirmNo').onclick = null;
+          // Only a confirmed answer sends the delete.
           if (yes) {
+            // Permanently delete the ids from Trash; say so if that fails.
             try { await post('/api/trash/delete', { ids }); } catch { showToast(t('actionFailed')); }
+            // Leave select mode.
             selection.clear();
+            // Reload the Trash list.
             loadTab();
           }
+          // Tell the caller the answer.
           resolve(yes);
         };
+        // The red "Delete forever" button confirms.
         document.getElementById('confirmYes').onclick = () => done(true);
+        // The Cancel button leaves everything in place.
         document.getElementById('confirmNo').onclick = () => done(false);
       });
     }
 
+    // Actions on the Archive and Trash tabs.
+    // Restore puts messages back where they came from. Archive-delete moves archived messages to Trash.
+    // Delete forever goes through the in-page confirmation dialog first, and nothing is sent until that is confirmed.
     async function runOtherAction(action) {
+      // The ids of the picked rows.
       const ids = currentList.filter((m) => selection.has(m.id)).map((m) => m.id);
+      // Nothing picked: nothing to do.
       if (!ids.length) return;
+      // Delete forever asks first; its own function handles the answer.
       if (action === 'deleteForever') return confirmDeleteForever(ids);
+      // Any failure below is shown as a toast.
       try {
+        // Restore: send the ids to this tab's restore route (archive or trash).
         if (action === 'restore') await post('/api/' + tab + '/restore', { ids });
+        // Archive-delete: move the ids from the archive to Trash.
         else if (action === 'archiveDelete') await post('/api/archive/delete', { ids });
+      // Any failure in the Archive-delete step above lands here and is reported with a toast.
       } catch {
+        // The server refused or the network failed.
         showToast(t('actionFailed'));
       }
+      // Leave select mode.
       selection.clear();
+      // Reload the list that is open now.
       loadTab();
     }
 

@@ -1,5 +1,23 @@
 # Changelog (server)
 
+## 2026-12-04 (message actions in the web page)
+
+Added:
+- Select messages by tapping a row, its checkbox, Select all, or a long-press (about half a second).
+- An action bar for the selection: Acknowledge, Clear (acknowledged messages to Archive), Pin or Unpin, Archive, Share (falls back to Copy when the share sheet is not available), Copy, and Delete (to Trash, with an Undo for 5 seconds).
+- Archive and Trash tabs. Trash shows the days left, with Restore and Delete forever (Delete forever asks first).
+- `GET /messageText.js` serves the text format that Share and Copy use.
+- Simplified Chinese labels for the new actions. A native speaker should still check them.
+
+Changed:
+- Archive delete now moves messages to Trash; before, it removed them.
+- The message list and the shared text use one time format function.
+
+Tests:
+- Acknowledge, archive, and trash act only on the ids sent.
+- Both languages have every action label.
+- The shared text format is checked in node with a fixed time zone.
+
 ## 2026-12-04
 
 Fixes:

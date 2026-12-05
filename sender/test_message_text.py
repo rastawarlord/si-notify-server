@@ -23,6 +23,7 @@ def format_messages(messages):
 
 
 class MessageTextTest(unittest.TestCase):
+    # Two messages: a blank line between them, and each message keeps its own title, body and time.
     def test_two_messages_are_separated_by_a_blank_line(self):
         text = format_messages([
             {"title": "Build done", "body": "All checks passed.", "createdAt": "2026-12-04T09:30:00Z"},
@@ -31,15 +32,18 @@ class MessageTextTest(unittest.TestCase):
         self.assertEqual(text, "Build done\nAll checks passed.\n12/4/26, 9:30 AM\n\n"
                                "Deploy\nLive now.\n12/4/26, 3:05 PM")
 
+    # No messages means no text at all, so Copy and Share of an empty selection give nothing.
     def test_an_empty_list_gives_an_empty_string(self):
         self.assertEqual(format_messages([]), "")
 
+    # A message with an empty body leaves the body line out, so there is no stray blank line.
     def test_a_message_without_a_body_gives_title_and_time_only(self):
         text = format_messages([{"title": "Ping", "body": "", "createdAt": "2026-12-04T09:30:00Z"}])
         self.assertEqual(text, "Ping\n12/4/26, 9:30 AM")
 
 
 class MessageTextServedTest(ServerCase):
+    # The server must serve messageText.js; without it the page cannot share or copy.
     def test_the_page_can_load_the_text_format(self):
         status, _, body = self.request("/messageText.js")
         self.assertEqual(status, 200)
